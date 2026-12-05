@@ -1,8 +1,8 @@
 // 設定：分類、人物、每月額度。
 // 私人 repo 的 settings.json 是真正來源；public/settings.json 只是首次寫入前的預設值。
 
-import * as store from './store.js';
-import { upgradeSettings, isMember, monthlyBudget } from './billing.js';
+import * as store from './store.js?v=6bcd9ecda83a2072';
+import { upgradeSettings, isMember, monthlyBudget } from './billing.js?v=6bcd9ecda83a2072';
 
 let current = null;
 let writes = Promise.resolve();

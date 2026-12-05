@@ -1,20 +1,20 @@
 // 進入點：解鎖、分頁切換、記帳表單、每月導覽、輪詢同步。
 
-import * as store from './store.js';
-import * as state from './state.js';
-import * as notes from './notes.js';
-import * as settings from './settings.js';
-import * as calc from './calc.js';
-import * as views from './views.js';
-import { readStored, writeStored, removeStored } from './storage.js';
-import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson } from './billing.js';
-import * as reports from './reports.js';
-import { initLoginScreen } from './login-screen.js';
-import './open-guide.js';
-import * as ai from './ai.js';
-import { preparePhoto } from './photo.js';
-import { asButtons, enhance } from './choices.js';
-import { applyAliases, suggestNames } from './rules.js';
+import * as store from './store.js?v=6bcd9ecda83a2072';
+import * as state from './state.js?v=6bcd9ecda83a2072';
+import * as notes from './notes.js?v=6bcd9ecda83a2072';
+import * as settings from './settings.js?v=6bcd9ecda83a2072';
+import * as calc from './calc.js?v=6bcd9ecda83a2072';
+import * as views from './views.js?v=6bcd9ecda83a2072';
+import { readStored, writeStored, removeStored } from './storage.js?v=6bcd9ecda83a2072';
+import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson } from './billing.js?v=6bcd9ecda83a2072';
+import * as reports from './reports.js?v=6bcd9ecda83a2072';
+import { initLoginScreen } from './login-screen.js?v=6bcd9ecda83a2072';
+import './open-guide.js?v=6bcd9ecda83a2072';
+import * as ai from './ai.js?v=6bcd9ecda83a2072';
+import { preparePhoto } from './photo.js?v=6bcd9ecda83a2072';
+import { asButtons, enhance } from './choices.js?v=6bcd9ecda83a2072';
+import { applyAliases, suggestNames } from './rules.js?v=6bcd9ecda83a2072';
 
 const $ = (sel) => document.querySelector(sel);
 

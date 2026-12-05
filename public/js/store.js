@@ -9,11 +9,11 @@
 // GitHub 沒有推播，「即時」靠輪詢檔案 sha。寫入必須帶目前 sha，
 // 兩台手機同時改同個月會拿到 409，由呼叫端重試。
 
-import { removeStored } from './storage.js';
-import { validDate } from './calc.js';
-import { GROUPS, KINDS } from './billing.js';
-import './link-key.js';
-import { normalizeDataCredentials } from './data-repo.js';
+import { removeStored } from './storage.js?v=6bcd9ecda83a2072';
+import { validDate } from './calc.js?v=6bcd9ecda83a2072';
+import { GROUPS, KINDS } from './billing.js?v=6bcd9ecda83a2072';
+import './link-key.js?v=6bcd9ecda83a2072';
+import { normalizeDataCredentials } from './data-repo.js?v=6bcd9ecda83a2072';
 
 const GITHUB_API = 'https://api.github.com';
 

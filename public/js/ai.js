@@ -1,7 +1,7 @@
 // 用 Claude 從一句話、收據照片或「內容」判斷一筆帳：收支、金額、日期、內容與分類。
 // 參考 teacher：瀏覽器直接用官方 SDK 呼叫，API key 來自專屬連結解開的 secret.json，只放記憶體。
-import Anthropic from './vendor/anthropic-sdk.js';
-import { childName } from './rules.js';
+import Anthropic from './vendor/anthropic-sdk.js?v=6bcd9ecda83a2072';
+import { childName } from './rules.js?v=6bcd9ecda83a2072';
 
 export const MODEL = 'claude-opus-5-5';
 // 拒答時由伺服器自動改用其他模型重跑同一個請求。

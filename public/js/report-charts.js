@@ -1,7 +1,7 @@
-import { STACK_GROUPS, itemKey, itemValue, monthItems, reportTotals } from './billing.js';
-import { monthKey, money } from './calc.js';
-import { stackedChart, lineChart } from './charts.js';
-import { esc } from './html.js';
+import { STACK_GROUPS, itemKey, itemValue, monthItems, reportTotals } from './billing.js?v=6bcd9ecda83a2072';
+import { monthKey, money } from './calc.js?v=6bcd9ecda83a2072';
+import { stackedChart, lineChart } from './charts.js?v=6bcd9ecda83a2072';
+import { esc } from './html.js?v=6bcd9ecda83a2072';
 const colors = ['#38bdf8', '#4ade80', '#f472b6', '#a78bfa', '#fbbf24', '#f87171', '#2dd4bf'];
 
 export class ReportCharts {

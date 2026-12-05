@@ -1,6 +1,6 @@
 // 月結的純計算與分類對應，全部由交易算出。
-import { shiftMonth, isAdjustment, byCategory } from './calc.js';
-import { ruleCategory, childName, escapeRegExp } from './rules.js';
+import { shiftMonth, isAdjustment, byCategory } from './calc.js?v=6bcd9ecda83a2072';
+import { ruleCategory, childName, escapeRegExp } from './rules.js?v=6bcd9ecda83a2072';
 export const GROUPS = ['日常', '房', '女兒', '兒子', '水電氣'];
 /** 日常的分類（食衣住行育樂），固定順序。 */
 export const DAILY_ORDER = ['食', '衣', '住', '行', '育', '樂', '醫', '其他'];

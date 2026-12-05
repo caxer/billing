@@ -1,6 +1,6 @@
 // 原生 SVG 圖表，不依賴外部 CDN。未知月份使用 null，折線在缺口斷開。
-import { money, seriesStats } from './calc.js';
-import { esc } from './html.js';
+import { money, seriesStats } from './calc.js?v=6bcd9ecda83a2072';
+import { esc } from './html.js?v=6bcd9ecda83a2072';
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
 function path(values, x, y) {

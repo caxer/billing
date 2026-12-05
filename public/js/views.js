@@ -1,10 +1,10 @@
 // 看板、統計與設定的畫面組裝。全部輸出 HTML 字串，事件在 app.js 綁。
 
-import * as calc from './calc.js';
-import { budgetFor, all as allSettings } from './settings.js';
-import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES } from './billing.js';
-import { esc } from './html.js';
-import { holidayName } from './holidays.js';
+import * as calc from './calc.js?v=6bcd9ecda83a2072';
+import { budgetFor, all as allSettings } from './settings.js?v=6bcd9ecda83a2072';
+import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES } from './billing.js?v=6bcd9ecda83a2072';
+import { esc } from './html.js?v=6bcd9ecda83a2072';
+import { holidayName } from './holidays.js?v=6bcd9ecda83a2072';
 
 const changeSub = (cur, prev) => {
   if (prev === 0) return null;
