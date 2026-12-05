@@ -591,6 +591,14 @@ ul.report-notice { padding-left: 32px; }
 .settle-table .is-income { color: var(--income); }
 .fund-settle .settle-balance { margin-top: 6px; }
 .fund-settle [data-settle] { margin-top: 8px; }
+.extra-link { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.extra-pop { inset: 0; margin: auto; width: min(320px, calc(100vw - 32px)); padding: 12px 14px; display: none; gap: 6px; text-align: left; font-weight: 400;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px #0000002e; }
+.extra-pop:popover-open { display: grid; }
+.extra-pop::backdrop { background: #0000002e; }
+.extra-pop > span { display: flex; justify-content: space-between; gap: 12px; }
+.extra-pop > span > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extra-pop small { color: var(--muted); }
 /* 房貸：逐筆收在 details，提前還本那列加底色。 */
 .loan-table th, .loan-table td { padding-inline: 5px; }
 .loan-detail { margin-top: 10px; }

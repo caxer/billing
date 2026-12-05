@@ -300,18 +300,23 @@ function settlementTable(s, months) {
     for (const m of months) count.set(m.shares[i].quota, (count.get(m.shares[i].quota) || 0) + 1);
     return [...count].sort((x, y) => y[1] - x[1])[0]?.[0] || 0;
   });
-  const sums = s.shares.map(() => ({ quota: 0, spend: 0, extra: 0 }));
+  const sums = s.shares.map(() => ({ quota: 0, spend: 0, extra: 0, extras: [] }));
+  // 額外點開看明細：結轉、額度另加是算出來的，不是紀錄，明細查不到。
+  const extraCell = (id, title, amount, lines, derived) => amount
+    ? `<td><button type="button" class="extra-link" popovertarget="${id}" title="看明細">${signedCell(amount)}</button><div id="${id}" class="extra-pop" popover><strong>${esc(title)} ${signed(amount)}</strong>${lines.map(([what, n]) => `<span><span>${esc(what)}</span><span>${signed(n)}</span></span>`).join('')}${derived ? '<small>結轉、額度另加是算出來的，明細查不到</small>' : ''}</div></td>`
+    : '<td></td>';
   const line = (head, label, cells, cls = '', tip = '') => `<tr${cls ? ` class="${cls}"` : ''}>${head}<th scope="row"${tip ? ` title="${tip}"` : ''}>${label}</th>${cells.join('')}</tr>`;
   const rows = months.map((m, k) => {
     const parts = m.shares.map((sh, i) => {
       const quota = Math.min(sh.quota, usual[i]);
       const extras = [
-        ...(k === 0 && s.shares[i].carry ? [{ note: `${Number(year) - 1} 年結轉`, amount: s.shares[i].carry }] : []),
-        ...(sh.quota > quota ? [{ note: `額度另加（這個月額度 ${money(sh.quota)}）`, amount: sh.quota - quota }] : []),
+        ...(k === 0 && s.shares[i].carry ? [{ note: `${Number(year) - 1} 年底結餘轉入`, amount: s.shares[i].carry, derived: true }] : []),
+        ...(sh.quota > quota ? [{ note: `這個月額度 ${money(sh.quota)}（平常 ${money(quota)}）`, amount: sh.quota - quota, derived: true }] : []),
         ...sh.extras.filter((e) => !isSettle(e)),
       ];
       const extra = extras.reduce((t, e) => t + e.amount, 0);
       sums[i].quota += quota; sums[i].spend += sh.spend; sums[i].extra += extra;
+      if (extra) sums[i].extras.push({ month: m.month, amount: extra, derived: extras.some((e) => e.derived) });
       return { quota, spend: sh.spend, extra, extras };
     });
     const hasExtra = parts.some((x) => x.extra);
@@ -320,7 +325,8 @@ function settlementTable(s, months) {
       line(head, '固定', parts.map((x) => `<td>${money(x.quota)}</td>`), 'settle-sub'),
       line('', '支出', parts.map((x) => `<td>${money(x.spend)}</td>`), 'settle-sub'),
       line('', '赤盈', parts.map((x) => `<td>${signedCell(x.quota - x.spend)}</td>`), hasExtra ? 'settle-sub' : '', '固定－支出'),
-      hasExtra ? line('', '額外', parts.map((x) => `<td${x.extra ? tipAttr(x.extras.map((e) => [e.date && day(e.date), e.note, signed(e.amount)].filter(Boolean).join(' ')).join('\n')) : ''}>${x.extra ? signedCell(x.extra) : ''}</td>`)) : '',
+      hasExtra ? line('', '額外', parts.map((x, i) => extraCell(`extra-${m.month}-${i}`, `${Number(m.month.slice(5))} 月${s.shares[i].name} 額外`, x.extra,
+        x.extras.map((e) => [[e.date && day(e.date), e.note].filter(Boolean).join(' '), e.amount]), x.extras.some((e) => e.derived)))) : '',
     ].join('');
   }).join('');
   const yearEnd = (sh) => signedCell(sh.balance);
@@ -344,7 +350,8 @@ function settlementTable(s, months) {
       ${line(yearHead, '固定', sums.map((x) => `<td>${money(x.quota)}</td>`), 'report-total settle-sub')}
       ${line('', '支出', sums.map((x) => `<td>${money(x.spend)}</td>`), 'report-total settle-sub')}
       ${line('', '赤盈', sums.map((x) => `<td>${signedCell(x.quota - x.spend)}</td>`), 'report-total settle-sub', '固定－支出')}
-      ${line('', '額外', sums.map((x) => `<td>${x.extra ? signedCell(x.extra) : ''}</td>`), 'report-total settle-sub')}
+      ${line('', '額外', sums.map((x, i) => extraCell(`extra-${year}-${i}`, `${year} ${s.shares[i].name} 額外`, x.extra,
+        x.extras.map((e) => [`${Number(e.month.slice(5))} 月`, e.amount]), x.extras.some((e) => e.derived))), 'report-total settle-sub')}
       ${line('', '年底', both(yearEnd), 'report-total settle-sub', '赤盈＋額外')}
       ${s.total < 0 ? line('', '均攤', both(settleCell), '', '合計超支兩人各付一半') : line('', `轉入 ${Number(year) + 1}`, both((sh, i) => signedCell(s.next[i])))}
     </tbody></table></div>
