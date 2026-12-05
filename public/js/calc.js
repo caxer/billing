@@ -87,18 +87,18 @@ export function byDay(items, month, type) {
   return buckets;
 }
 
-/** 明細排序：日期或金額，desc 為新到舊／大到小；同值依日期再依建立時間。 */
 /**
- * 排序：日期、金額預設新到舊／大到小；名稱、分類預設由前到後（分類依 categoryOrder，沒列到的接在後面依筆畫）。
+ * 排序：日期、金額預設新到舊／大到小（金額帶正負：收入是正的、支出是負的）；名稱、分類預設由前到後（分類依 categoryOrder，沒列到的接在後面依筆畫）。
  * dir 為 asc 時整個反過來；同名稱或同分類再依日期新到舊。
  */
+const signedAmount = (it) => it.type === 'expense' ? -it.amount : it.amount;
 export function sortItems(items, { sort = 'date', dir = 'desc', categoryOrder = [] } = {}) {
   const sign = dir === 'asc' ? -1 : 1;
   const text = (a, b) => a.localeCompare(b, 'zh-Hant');
   const name = (it) => String(it.note || '').trim() || it.category;
   const rank = (c) => { const i = categoryOrder.indexOf(c); return i < 0 ? categoryOrder.length : i; };
   const key = {
-    amount: (a, b) => b.amount - a.amount,
+    amount: (a, b) => signedAmount(b) - signedAmount(a),
     name: (a, b) => text(name(a), name(b)),
     category: (a, b) => rank(a.category) - rank(b.category) || text(a.category, b.category),
   }[sort] || (() => 0);
