@@ -590,7 +590,7 @@ ul.report-notice { padding-left: 32px; }
 .settle-table .is-expense { color: var(--expense); }
 .settle-table .is-income { color: var(--income); }
 .fund-settle .settle-balance { margin-top: 6px; }
-.fund-settle [data-settle] { margin-top: 8px; }
+.fund-settle [data-settle], .fund-settle [data-carry] { margin-top: 8px; }
 .extra-link { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .extra-pop { inset: 0; margin: auto; width: min(320px, calc(100vw - 32px)); padding: 12px 14px; display: none; gap: 6px; text-align: left; font-weight: 400;
   color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px #0000002e; }

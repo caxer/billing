@@ -305,7 +305,8 @@ export function postLedger({ records = {}, through }) {
  * 公積金帳逐月明細：公婆每月額度與額外加入，減去兩人為家裡付的錢（房、女兒、兒子、日常，以及轉進土銀、郵局的錢）。
  * fund 是設定裡的公積金：shares 是公、婆各對應哪位記帳人與期初結轉，start 是開始逐人結算的月份（之前沒有餘額）。
  * 公積金名下（共同皮包）等不是公婆的收支不算，另列 shared。之後每年 1 月，上一年記過年末均攤就歸零
- * （opening.residual 是均攤後還剩的差），沒記就整筆轉入。
+ * （opening.residual 是均攤後還剩的差），沒記就整筆轉入。期初那個月公婆名下有結餘調整（記下的結餘轉入）時，
+ * 期初改用記下的金額（shares[].carry，opening.diff 是和自動算的差）。
  */
 export function fundLedger({ records = {}, mappings = {}, through, fund, quotaFor = () => 0 }) {
   const ledger = [];
@@ -315,10 +316,19 @@ export function fundLedger({ records = {}, mappings = {}, through, fund, quotaFo
   for (const month of ledgerMonths(records, through)) {
     const all = records[month] || [];
     const items = all.filter((it) => names.includes(it.by) && !isAdjustment(it));
-    const shares = config.map((sh) => ({ name: sh.name, member: sh.member, quota: quotaFor(sh.member, month),
-      extras: items.filter((it) => it.type === 'income' && it.by === sh.member)
-        .map((it) => ({ amount: it.amount, note: it.note || it.category, date: it.date, ...(isSettlement(it) ? { settlement: true } : {}) })),
-      spend: memberSpend(all, sh.member) }));
+    // 公婆名下的結餘調整：期初那個月（開始的月份、之後每年 1 月）是記下的結餘轉入，取代自動算的；其他月份當額外。
+    const opening = !(start && month < start) && (month === start || (month.endsWith('-01') && balance !== null && ledger.length > 0));
+    const adjusts = all.filter((it) => names.includes(it.by) && isAdjustment(it));
+    const signedOf = (list) => list.reduce((s, it) => addAdjust({ amount: s }, it).amount, 0);
+    const shares = config.map((sh) => {
+      const own = adjusts.filter((it) => it.by === sh.member);
+      return { name: sh.name, member: sh.member, quota: quotaFor(sh.member, month),
+        extras: [...items.filter((it) => it.type === 'income' && it.by === sh.member), ...(opening ? [] : own)]
+          .map((it) => ({ amount: signedOf([it]), note: it.note || it.category, date: it.date, ...(isSettlement(it) ? { settlement: true } : {}) })),
+        carry: opening && own.length ? { amount: signedOf(own), note: own.map((it) => it.note).filter(Boolean).join('、'), date: own[0].date } : null,
+        spend: memberSpend(all, sh.member) };
+    });
+    const recorded = opening && adjusts.length ? shares.reduce((s, sh) => s + (sh.carry?.amount || 0), 0) : null;
     const t = transactionSummary(items, mappings);
     // 自己付的水電氣不經土銀，跟日常一起由公積金支付。
     const entry = { month, shares, expenses: { 房: t.house, 女兒: t.daughter, 兒子: t.son, 日常: t.daily + t.utilities }, opening: null,
@@ -327,11 +337,14 @@ export function fundLedger({ records = {}, mappings = {}, through, fund, quotaFo
     entry.shared = o.monthlyTotal + o.utilities;
     if (start && month < start) balance = null;
     else if (month === start) {
-      balance = config.reduce((s, sh) => s + (sh.carry || 0), 0);
-      entry.opening = { amount: balance, first: true };
-    } else if (month.endsWith('-01') && balance !== null && ledger.length) {
-      entry.opening = settled ? { amount: 0, residual: balance } : { amount: balance };
-      if (settled) balance = 0;
+      const derived = config.reduce((s, sh) => s + (sh.carry || 0), 0);
+      balance = recorded ?? derived;
+      entry.opening = { amount: balance, first: true, ...(recorded === null ? {} : { recorded: true, diff: recorded - derived }) };
+    } else if (opening) {
+      const derived = settled ? 0 : balance;
+      entry.opening = recorded !== null ? { amount: recorded, recorded: true, diff: recorded - derived }
+        : settled ? { amount: 0, residual: balance } : { amount: balance };
+      balance = recorded ?? derived;
     }
     if (month.endsWith('-01')) settled = false;
     settled ||= shares.some((sh) => sh.extras.some((e) => e.settlement));
@@ -352,19 +365,22 @@ const settleNote = (balance, pay) => `年末均攤,${[balance, -pay - balance].m
  * 公積金某年的年末結算。
  * 每人赤盈＝年初結轉＋額度＋額外加入－自己記的支出（含轉進土銀的錢）；公積金名下的收支不算。
  * 合計超支時兩人均攤（互貼），各記一筆 12 月的年末均攤；有結餘時各自轉入下一年。
- * 年初結轉接前一年的結算；開始逐人結算那年取設定的期初結轉。開始以前的年份回傳 null。
+ * 年初結轉接前一年的結算；開始逐人結算那年取設定的期初結轉；1 月記了結餘轉入（公婆名下的結餘調整）就用記下的。開始以前的年份回傳 null。
  */
 export function fundSettlement({ ledger, fund, year }) {
   if (!fund?.shares?.length || (fund.start && `${year}-12` < fund.start)) return null;
   const months = ledger.filter((m) => m.month.startsWith(`${year}-`));
   if (!months.length) return null;
   const previous = fundSettlement({ ledger, fund, year: String(Number(year) - 1) });
-  const carry = previous ? previous.next : fund.start?.startsWith(`${year}-`) ? fund.shares.map((sh) => sh.carry || 0) : fund.shares.map(() => 0);
+  const derived = previous ? previous.next : fund.start?.startsWith(`${year}-`) ? fund.shares.map((sh) => sh.carry || 0) : fund.shares.map(() => 0);
+  // 1 月記了結餘轉入就用記下的（carried），沒記用自動算的（derived，可按鈕記下）。
+  const carried = !!months[0].opening?.recorded;
+  const carry = carried ? months[0].shares.map((sh) => sh.carry?.amount || 0) : derived;
   const extra = (sh, settle) => sh.extras.reduce((s, e) => s + (!!e.settlement === settle ? e.amount : 0), 0);
   const shares = months[0].shares.map(({ name, member }, i) => {
     const sum = (pick) => months.reduce((s, m) => s + pick(m.shares[i]), 0);
     const monthly = months.map((m) => [m.month, m.shares[i].quota + extra(m.shares[i], false) - m.shares[i].spend]);
-    const share = { name, member, carry: carry[i], quota: sum((sh) => sh.quota), extra: sum((sh) => extra(sh, false)),
+    const share = { name, member, carry: carry[i], derived: derived[i], carryNote: months[0].shares[i].carry?.note || '', quota: sum((sh) => sh.quota), extra: sum((sh) => extra(sh, false)),
       spend: sum((sh) => sh.spend), settled: sum((sh) => extra(sh, true)), monthly };
     return { ...share, balance: share.carry + share.quota + share.extra - share.spend };
   });
@@ -373,7 +389,7 @@ export function fundSettlement({ ledger, fund, year }) {
   if (pays) shares.forEach((sh, i) => Object.assign(sh, { pay: pays[i], note: settleNote(sh.balance, pays[i]) }));
   const recorded = shares.some((sh) => sh.settled);
   // 記了年末均攤才歸零；還沒記（或忘了記）時和公積金帳一樣，各自的赤盈整筆轉入下一年。
-  return { year, through: months.at(-1).month, shares, total, recorded,
+  return { year, through: months.at(-1).month, shares, total, recorded, carried,
     next: pays && recorded ? shares.map(() => 0) : shares.map((sh) => sh.balance) };
 }
 
