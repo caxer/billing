@@ -1,6 +1,6 @@
 // 月結的純計算與分類對應，全部由交易算出。
-import { shiftMonth, isAdjustment, byCategory } from './calc.js?v=6bcd9ecda83a2072';
-import { ruleCategory, childName, escapeRegExp } from './rules.js?v=6bcd9ecda83a2072';
+import { shiftMonth, isAdjustment, byCategory } from './calc.js?v=edbc994ec7bb212a';
+import { ruleCategory, childName, escapeRegExp } from './rules.js?v=edbc994ec7bb212a';
 export const GROUPS = ['日常', '房', '女兒', '兒子', '水電氣'];
 /** 日常的分類（食衣住行育樂），固定順序。 */
 export const DAILY_ORDER = ['食', '衣', '住', '行', '育', '樂', '醫', '其他'];
@@ -150,37 +150,44 @@ export function upgradeSettings(value) {
 const validFund = (fund) => (fund.start === null || validMonth(fund.start)) && Array.isArray(fund.shares) && fund.shares.length <= 2 &&
   fund.shares.every((sh) => typeof sh?.name === 'string' && sh.name.length <= 10 && typeof sh.member === 'string' && Number.isSafeInteger(sh.carry));
 
+/**
+ * 算進月結的交易，月結（transactionSummary）與年度頁的逐筆提示共用這一份規則：{ it, group, amount }。
+ * 結餘調整、轉帳、年末均攤不算；公積金名下的收入抵扣日常（amount 為負）；其他收入的 group 是「收入」。
+ */
+export function ledgerEntries(items, mappings = {}) {
+  const entries = [];
+  for (const it of items) {
+    // 公婆轉進帳戶是自己的錢搬家，年末均攤是公婆互貼公積金，都不是收入。
+    if (isAdjustment(it) || isTransfer(it) || isSettlement(it)) continue;
+    // 記在公積金名下的收入（儲值、發票中獎、與原表差額）沿用原表算法，抵扣當月日常。
+    if (it.type === 'income') entries.push(it.by === FUND_PAYER ? { it, group: '日常', amount: -it.amount } : { it, group: '收入', amount: it.amount });
+    else if (it.type === 'expense') entries.push({ it, group: expenseGroup(it, mappings), amount: it.amount });
+  }
+  return entries;
+}
+
+/** 系統記的帳（有 kind 的轉帳、年末均攤、結餘調整，以及對齊原表的差額）：不給 AI 當參考，也不列進名稱提示。 */
+export const isSystemRecord = (it) => Boolean(it.kind) || ['結餘調整', '與原表差額'].includes(it.category);
+
 export function transactionSummary(items, mappings = {}) {
   const result = { daily: 0, house: 0, daughter: 0, son: 0, utilities: 0, monthlyTotal: 0, total: 0, income: 0, fundIncome: 0, details: [], incomeDetails: [] };
   const keys = { 日常: 'daily', 房: 'house', 女兒: 'daughter', 兒子: 'son', 水電氣: 'utilities' };
   const details = new Map();
   const incomes = new Map();
-  for (const it of items) {
-    // 公婆轉進帳戶是自己的錢搬家，年末均攤是公婆互貼公積金，都不是收入。
-    if (isAdjustment(it) || isTransfer(it) || isSettlement(it)) continue;
-    // 記在公積金名下的收入（儲值、發票中獎、與原表差額）沿用原表算法，抵扣當月日常。
-    if (it.type === 'income' && it.by === FUND_PAYER) {
-      result.daily -= it.amount;
-      result.fundIncome += it.amount;
-      const key = JSON.stringify(['日常', it.category]);
-      const detail = details.get(key) || { group: '日常', item: it.category, amount: 0, note: '' };
-      detail.amount -= it.amount;
-      details.set(key, detail);
+  const add = (map, key, group, item, amount) => {
+    const detail = map.get(key) || { group, item, amount: 0, note: '' };
+    detail.amount += amount;
+    map.set(key, detail);
+  };
+  for (const { it, group, amount } of ledgerEntries(items, mappings)) {
+    if (group === '收入') {
+      result.income += amount;
+      add(incomes, it.category, group, it.category, amount);
       continue;
     }
-    if (it.type === 'income') {
-      result.income += it.amount;
-      const detail = incomes.get(it.category) || { group: '收入', item: it.category, amount: 0, note: '' };
-      detail.amount += it.amount; incomes.set(it.category, detail);
-      continue;
-    }
-    if (it.type !== 'expense') continue;
-    const group = expenseGroup(it, mappings);
-    result[keys[group]] += it.amount;
-    const key = JSON.stringify([group, it.category]);
-    const detail = details.get(key) || { group, item: it.category, amount: 0, note: '' };
-    detail.amount += it.amount;
-    details.set(key, detail);
+    if (it.type === 'income') result.fundIncome += it.amount;
+    result[keys[group]] += amount;
+    add(details, JSON.stringify([group, it.category]), group, it.category, amount);
   }
   result.monthlyTotal = result.daily + result.house + result.daughter + result.son;
   result.total = result.monthlyTotal + result.utilities;
@@ -222,6 +229,10 @@ export function monthItems(month) {
 
 export const itemValue = (month, key, entries = monthItems(month)) => entries.get(key)?.amount ?? 0;
 
+/** 同期比較：只留 1 日到 day 日的紀錄（day 超過月底就是整月）。 */
+export const throughDay = (items, day) => items.filter((it) => Number(it.date.slice(8, 10)) <= day);
+
+/** 增減百分比（本月頁、年度頁共用）；上期是 0 或缺資料時回傳 null。 */
 export function percentChange(current, previous) {
   return current == null || previous == null || previous === 0 ? null : (current - previous) / Math.abs(previous) * 100;
 }
@@ -484,11 +495,13 @@ export function shareSummary(items, mappings = {}, top = 10, by = 'amount', pick
   const summary = transactionSummary(items, mappings);
   const groups = STACK_GROUPS.map((g) => ({ name: g.name, color: g.color, amount: summary[g.key] }))
     .filter((g) => g.amount).sort((a, b) => b.amount - a.amount);
-  const categories = new Map(), notes = new Map(), groupOf = new Map(), groupTotals = new Map();
+  // 分類占比和本月頁同一份（categoryShare）：原始金額由大到小，最後另列公積金抵扣，合計才等於家庭總支出。
+  const categoryList = categoryShare(items, 'expense', mappings).map(({ name, total, offset }) => (offset ? { name, amount: total, offset } : { name, amount: total }));
+  const categories = new Map(categoryList.map((c) => [c.name, c.amount]));
+  const notes = new Map(), groupOf = new Map(), groupTotals = new Map();
   let topTotal = 0;
   for (const it of items) {
     if (it.type !== 'expense' || isAdjustment(it)) continue;
-    categories.set(it.category, (categories.get(it.category) || 0) + it.amount);
     const group = expenseGroup(it, mappings);
     groupOf.set(it.category, group);
     groupTotals.set(group, (groupTotals.get(group) || 0) + it.amount);
@@ -507,9 +520,6 @@ export function shareSummary(items, mappings = {}, top = 10, by = 'amount', pick
     entry.parts.set(part, sub);
     notes.set(store, entry);
   }
-  const categoryList = [...categories].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
-  // 大項的日常已扣公積金名下收入；分類維持原始金額，另列一行抵扣，合計才等於家庭總支出。
-  if (summary.fundIncome) categoryList.push({ name: FUND_OFFSET, amount: -summary.fundIncome, offset: true });
   // 日常依食衣住行育樂醫其他的固定順序，再接其他大項。
   const picks = [...DAILY_ORDER.filter((c) => categories.get(c) && groupOf.get(c) === '日常'), ...GROUPS.filter((g) => g !== '日常' && groupTotals.get(g))];
   return {

@@ -1,6 +1,6 @@
 // 記事（換濾心之類）：不記金額與分類，全部放在 notes.json。寫入一律走 mutate()，兩支手機可能同時改。
 
-import * as store from './store.js?v=6bcd9ecda83a2072';
+import * as store from './store.js?v=edbc994ec7bb212a';
 
 let items = [];
 const listeners = new Set();
@@ -25,22 +25,16 @@ export async function load() {
   return set((await store.loadNotes()).items);
 }
 
-/** fn 直接改傳入的陣列；回傳 false 代表取消。撞到 409 就重讀重試，最多三次。 */
+/** fn 直接改傳入的陣列；回傳 false 代表取消。撞到 409 就重讀重試（store.mutateFile），最多三次。 */
 export function mutate(fn) {
   const operation = writes.then(async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const fresh = await store.loadNotes();
+    const written = await store.mutateFile(store.loadNotes, (fresh) => {
       const draft = structuredClone(fresh.items);
-      if (fn(draft) === false) return false;
-      try {
-        await store.saveNotes(draft, fresh.sha);
-        set(draft);
-        return true;
-      } catch (err) {
-        if (!err.conflict) throw err;
-      }
-    }
-    throw new Error('另一支手機正在修改，請稍後再試一次');
+      return fn(draft) === false ? false : draft;
+    }, store.saveNotes);
+    if (!written) return false;
+    set(written.value);
+    return true;
   });
   writes = operation.catch(() => {});
   return operation;

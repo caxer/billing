@@ -1,16 +1,19 @@
 // 看板、統計與設定的畫面組裝。全部輸出 HTML 字串，事件在 app.js 綁。
 
-import * as calc from './calc.js?v=6bcd9ecda83a2072';
-import { budgetFor, all as allSettings } from './settings.js?v=6bcd9ecda83a2072';
-import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES } from './billing.js?v=6bcd9ecda83a2072';
-import { esc } from './html.js?v=6bcd9ecda83a2072';
-import { holidayName } from './holidays.js?v=6bcd9ecda83a2072';
+import * as calc from './calc.js?v=edbc994ec7bb212a';
+import { budgetFor, all as allSettings } from './settings.js?v=edbc994ec7bb212a';
+import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES, percentChange, throughDay } from './billing.js?v=edbc994ec7bb212a';
+import { esc } from './html.js?v=edbc994ec7bb212a';
+import { holidayName } from './holidays.js?v=edbc994ec7bb212a';
 
-const changeSub = (cur, prev) => {
-  if (prev === 0) return null;
-  const pct = calc.changePercent(cur, prev);
-  return { text: `較上月 ${pct > 0 ? '+' : ''}${pct}%`, cls: pct > 0 ? 'is-up' : 'is-down' };
+/** 較上月：period 寫比的是上月哪幾天，放 tooltip。 */
+const changeSub = (cur, prev, period) => {
+  const pct = percentChange(cur, prev);
+  if (pct === null) return null;
+  const rounded = Math.round(pct);
+  return { text: `較上月 ${rounded > 0 ? '+' : ''}${rounded}%`, cls: rounded > 0 ? 'is-up' : 'is-down', title: period };
 };
+const subLine = (sub, tag) => sub ? `<${tag} class="tile-sub ${sub.cls || ''}"${sub.title ? ` title="${esc(sub.title)}"` : ''}>${esc(sub.text)}</${tag}>` : '';
 
 /** 人的配色依設定順序循環，讓額度條與堆疊圖用同一組顏色。 */
 const personColor = (index) => `var(--person-${(index % 4) + 1})`;
@@ -92,11 +95,11 @@ export const expenseTile = (label, value, sub, summary, format, below = '') => `
     <div class="tile-main">
       <div class="tile-label">${esc(label)}</div>
       <div class="tile-value is-expense">${esc(value)}</div>
-      ${sub ? `<div class="tile-sub ${sub.cls || ''}">${esc(sub.text)}</div>` : ''}${below}
+      ${subLine(sub, 'div')}${below}
     </div>${ledger(summary, format)}
   </div>`;
 
-const incomeLine = (income, sub) => `<div class="tile-income"><span class="tile-label">收入</span><b class="is-income">${calc.money(income)}</b>${sub ? `<span class="tile-sub ${sub.cls || ''}">${esc(sub.text)}</span>` : ''}</div>`;
+const incomeLine = (income, sub) => `<div class="tile-income"><span class="tile-label">收入</span><b class="is-income">${calc.money(income)}</b>${subLine(sub, 'span')}</div>`;
 
 /* ---------- 統計 ---------- */
 
@@ -120,13 +123,15 @@ export function stats(month, items, prevItems, categoryType, people = []) {
   const mappings = allSettings()?.billingGroups;
   const summary = transactionSummary(items, mappings);
   const { total: expense, income } = summary;
-  const previous = transactionSummary(prevItems, mappings);
+  const todayDay = Number(calc.todayKey().slice(-2));
+  const isThisMonth = month === calc.monthKey();
+  // 本月還沒過完：上月只算到同一天，才是同期比較；看過去的月份就整月比。
+  const previous = transactionSummary(isThisMonth ? throughDay(prevItems, todayDay) : prevItems, mappings);
+  const period = isThisMonth ? `上月 1–${todayDay} 日` : '上月整月';
   const spent = calc.byDay(items, month, 'expense');
   // 只畫支出；收入資料照常記錄，但不在這張圖上呈現。
   const peak = Math.max(0, ...spent.map((d) => d.total));
   const maxDay = Math.max(1, peak);
-  const todayDay = Number(calc.todayKey().slice(-2));
-  const isThisMonth = month === calc.monthKey();
   const bars = spent
     .map((d) => {
       const segs = recordPeople
@@ -150,7 +155,7 @@ export function stats(month, items, prevItems, categoryType, people = []) {
   return `
     <div class="stack stats-grid">
       <div class="tiles stats-tiles">
-        ${expenseTile('支出', calc.money(expense), changeSub(expense, previous.total), summary, calc.money, incomeLine(income, changeSub(income, previous.income)))}
+        ${expenseTile('支出', calc.money(expense), changeSub(expense, previous.total, period), summary, calc.money, incomeLine(income, changeSub(income, previous.income, period)))}
       </div>
       ${budgetCard(items, month, people)}
 

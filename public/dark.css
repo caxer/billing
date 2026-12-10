@@ -1,0 +1,20 @@
+/* 深色配色只有這一份：系統深色時由 index.html 的 media 套用；設定選「深色」「淺色」時，app.js 把 media 改成 all／not all。 */
+:root {
+  color-scheme: dark;
+  --bg: #0b1220;
+  --surface: #151d2e;
+  --line: #263149;
+  --text: #e8ecf3;
+  --muted: #93a0b5;
+  --accent: #2dd4bf;
+  --accent-soft: #103b38;
+  --on-accent: #062c29;
+  --expense: #fb923c;
+  --income: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --person-1: #2dd4bf;
+  --person-2: #a78bfa;
+  --person-3: #fbbf24;
+  --person-4: #f472b6;
+}

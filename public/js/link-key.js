@@ -1,4 +1,4 @@
-// Shared by billing, salary and teacher. Keep the three copies identical.
+// Shared by billing and teacher. Keep the two copies identical (node scripts/link-key.mjs --sync).
 // 專屬連結 #k=<金鑰> 只在第一次開啟時讀取：讀到後立刻從網址列移除，
 // 匯入成不可匯出的 AES-GCM 金鑰存進這個網站目錄的 IndexedDB，之後開啟不必輸入。
 // 金鑰原文不寫進任何儲存；公開檔案只放用這把金鑰加密的密文。

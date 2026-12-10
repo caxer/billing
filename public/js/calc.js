@@ -113,12 +113,6 @@ export function byDateDesc(items) {
   );
 }
 
-/** 對比上期的增減百分比。上期為 0 時回傳 null，代表無法比較。 */
-export function changePercent(current, previous) {
-  if (previous === 0) return null;
-  return Math.round(((current - previous) / previous) * 100);
-}
-
 /** 日期欄位按鈕上顯示的文字；今年省略年份。 */
 export function dateLabel(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return '選擇日期';
@@ -140,10 +134,10 @@ export function daysLabel(date, today = todayKey()) {
   return diff === 0 ? '今天' : diff > 0 ? `還剩 ${diff} 天` : `距今 ${-diff} 天`;
 }
 
-/** 記事的重複週期：每週、每月。 */
-export const REPEATS = { week: '每週', month: '每月' };
+/** 記事的重複週期：每週、每月、每年。 */
+export const REPEATS = { week: '每週', month: '每月', year: '每年' };
 
-/** 第 n 次（從 0 起）的日期：每週加 7 天；每月同一天，那個月沒有這天就用月底（例如 31 日在 2 月是 28／29 日）。 */
+/** 第 n 次（從 0 起）的日期：每週加 7 天；每月、每年同一天，那個月沒有這天就用月底（例如 31 日在 2 月是 28／29 日、2/29 在平年是 2/28）。 */
 function nthDate(start, repeat, n) {
   const [y, m, d] = start.split('-').map(Number);
   const pad = (v) => String(v).padStart(2, '0');
@@ -151,7 +145,7 @@ function nthDate(start, repeat, n) {
     const t = new Date(Date.UTC(y, m - 1, d + 7 * n));
     return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
   }
-  const index = (y * 12 + m - 1) + n;
+  const index = (y * 12 + m - 1) + n * (repeat === 'year' ? 12 : 1);
   const year = Math.floor(index / 12), month = index % 12 + 1;
   return `${year}-${pad(month)}-${pad(Math.min(d, new Date(Date.UTC(year, month, 0)).getUTCDate()))}`;
 }
@@ -161,7 +155,8 @@ export function noteDates(it, from, to) {
   if (!REPEATS[it.repeat]) return it.date >= from && it.date <= to ? [it.date] : [];
   const out = [];
   // 先跳到接近 from 的那一次，避免從很久以前一步一步算。
-  let n = Math.max(0, it.repeat === 'week' ? Math.floor(daysBetween(it.date, from) / 7) : (Number(from.slice(0, 4)) - Number(it.date.slice(0, 4))) * 12 + Number(from.slice(5, 7)) - Number(it.date.slice(5, 7)) - 1);
+  const months = (Number(from.slice(0, 4)) - Number(it.date.slice(0, 4))) * 12 + Number(from.slice(5, 7)) - Number(it.date.slice(5, 7));
+  let n = Math.max(0, it.repeat === 'week' ? Math.floor(daysBetween(it.date, from) / 7) : it.repeat === 'year' ? Math.floor(months / 12) - 1 : months - 1);
   for (let date = nthDate(it.date, it.repeat, n); date <= to; date = nthDate(it.date, it.repeat, ++n)) {
     if (date >= from) out.push(date);
   }

@@ -1,20 +1,20 @@
 // 進入點：解鎖、分頁切換、記帳表單、每月導覽、輪詢同步。
 
-import * as store from './store.js?v=6bcd9ecda83a2072';
-import * as state from './state.js?v=6bcd9ecda83a2072';
-import * as notes from './notes.js?v=6bcd9ecda83a2072';
-import * as settings from './settings.js?v=6bcd9ecda83a2072';
-import * as calc from './calc.js?v=6bcd9ecda83a2072';
-import * as views from './views.js?v=6bcd9ecda83a2072';
-import { readStored, writeStored, removeStored } from './storage.js?v=6bcd9ecda83a2072';
-import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson } from './billing.js?v=6bcd9ecda83a2072';
-import * as reports from './reports.js?v=6bcd9ecda83a2072';
-import { initLoginScreen } from './login-screen.js?v=6bcd9ecda83a2072';
-import './open-guide.js?v=6bcd9ecda83a2072';
-import * as ai from './ai.js?v=6bcd9ecda83a2072';
-import { preparePhoto } from './photo.js?v=6bcd9ecda83a2072';
-import { asButtons, enhance } from './choices.js?v=6bcd9ecda83a2072';
-import { applyAliases, suggestNames } from './rules.js?v=6bcd9ecda83a2072';
+import * as store from './store.js?v=edbc994ec7bb212a';
+import * as state from './state.js?v=edbc994ec7bb212a';
+import * as notes from './notes.js?v=edbc994ec7bb212a';
+import * as settings from './settings.js?v=edbc994ec7bb212a';
+import * as calc from './calc.js?v=edbc994ec7bb212a';
+import * as views from './views.js?v=edbc994ec7bb212a';
+import { readStored, writeStored } from './storage.js?v=edbc994ec7bb212a';
+import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson, isSystemRecord } from './billing.js?v=edbc994ec7bb212a';
+import * as reports from './reports.js?v=edbc994ec7bb212a';
+import { initLoginScreen } from './login-screen.js?v=edbc994ec7bb212a';
+import './open-guide.js?v=edbc994ec7bb212a';
+import * as ai from './ai.js?v=edbc994ec7bb212a';
+import { preparePhoto } from './photo.js?v=edbc994ec7bb212a';
+import { asButtons, enhance } from './choices.js?v=edbc994ec7bb212a';
+import { applyAliases, suggestNames } from './rules.js?v=edbc994ec7bb212a';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -36,6 +36,7 @@ let month = calc.monthKey();
 let prevItems = [];
 let categoryType = 'expense';
 let editingId = null;
+let pending = null; // 送出失敗的新紀錄（含 id），見 keepPending
 let addType = 'expense';
 let calendarDay = '';
 let me = readStored('spa-me') || '';
@@ -48,7 +49,7 @@ const filters = { query: '', by: '', category: '', sort: 'date', dir: 'desc' };
 
 /* ---------- 部署更新偵測 ---------- */
 
-// 部署時由 GitHub Actions 寫入 version.json。載入時記下版本，之後定期比對；
+// 發布時由 scripts/deploy.mjs 寫入 version.json（和 js、css 網址的 ?v= 同一個值）。載入時記下版本，之後定期比對；
 // 站台換新版時把狀態列按鈕變成重新整理入口。
 const VERSION_EVERY = 60000;
 let loadedVersion = null;
@@ -119,8 +120,12 @@ const syncStatus = { month: { state: 'ok', label: '已同步' }, billing: { stat
 
 function renderSync() {
   const status = syncStatus[view === 'billing' ? 'billing' : 'month'];
-  ui.sync.dataset.state = updateReady ? 'update' : status.state;
-  ui.sync.textContent = updateReady ? '有更新 · 點此重新整理' : status.label;
+  // 同步正常時，token 14 天內到期就改顯示剩幾天（到期日寫在 tooltip）。
+  const days = status.state === 'ok' ? store.tokenDaysLeft() : null;
+  const expiring = !updateReady && days !== null && days <= 14;
+  ui.sync.dataset.state = updateReady ? 'update' : expiring ? 'warn' : status.state;
+  ui.sync.textContent = updateReady ? '有更新 · 點此重新整理' : expiring ? `token 剩 ${Math.max(days, 0)} 天` : status.label;
+  ui.sync.title = expiring ? `GitHub token ${store.tokenExpiryDate()} 到期，之後無法同步：請在電腦換新 token 後重新發布` : '重新同步帳本';
   ui.sync.disabled = working || (!updateReady && view === 'billing' && status.state === 'busy');
 }
 
@@ -154,9 +159,9 @@ function toast(message) {
 
 /* ---------- 主題 ---------- */
 
+// 深色配色在 dark.css：自動時跟著系統，選深色／淺色時固定。
 function applyTheme() {
-  if (theme === 'auto') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  $('#dark-theme').media = { dark: 'all', light: 'not all' }[theme] || '(prefers-color-scheme: dark)';
 }
 
 /* ---------- 分頁 ---------- */
@@ -224,8 +229,6 @@ function renderSettings() {
     return;
   }
   const meValue = me || settings.members()[0];
-  // 重畫時保留使用者展開的區塊，刪完一個分類不會又收起來。
-  const opened = [...document.querySelectorAll('#view-settings details[open]')].map((el) => el.id);
   $('#view-settings').innerHTML = views.settings({
     people: all.people,
     members: settings.members(),
@@ -236,7 +239,6 @@ function renderSettings() {
     isLocal: store.isLocal(),
   });
   enhance($('#view-settings'));
-  for (const id of opened) { const el = document.getElementById(id); if (el) el.open = true; }
 }
 
 /* ---------- 記帳表單 ---------- */
@@ -268,14 +270,17 @@ function fillCategories(type, selected) {
   updateCategoryHint();
 }
 
-/** 依內容自動選分類；手動改過或在編輯舊紀錄時不覆蓋。 */
+/** 目前讀到的全部收支紀錄：全部時段讀完前只有本月與上月；本月以畫面上的為準。 */
+const knownItems = () => Object.values({ [calc.shiftMonth(month, -1)]: prevItems, ...reports.allRecords(), [month]: state.allItems() }).flat();
+
+/** 依內容自動選分類（看全部時段同樣內容最近一次的分類）；手動改過或在編輯舊紀錄時不覆蓋。 */
 let categoryTouched = false;
 function guessFromNote() {
   if (categoryTouched || editingId || addType === 'note') return;
   const select = $('#add-category');
   const rules = settings.all()?.rules || {};
   const note = applyAliases($('#add-note').value, rules.aliases);
-  const guess = guessCategory(note, addType, [...state.allItems(), ...prevItems], settings.categories(addType), rules.keywords, settings.all()?.children);
+  const guess = guessCategory(note, addType, knownItems(), settings.categories(addType), rules.keywords, settings.all()?.children);
   $('#add-category-auto').textContent = '自動';
   $('#add-category-auto').hidden = !guess;
   if (!guess || guess === select.value) return;
@@ -299,12 +304,12 @@ function aiStatus(text) {
   $('#ai-status').hidden = !text;
 }
 
-/** 給 Claude 的參考：可選分類、今天日期、孩子的名字（設定 children）、本月與上月最近 60 個不同內容的分類。 */
+/** 給 Claude 的參考：可選分類、今天日期、孩子的名字（設定 children）、最近 60 個不同內容的分類。 */
 function aiContext() {
   const seen = new Set(), history = [];
-  for (const it of calc.byDateDesc([...state.allItems(), ...prevItems])) {
+  for (const it of calc.byDateDesc(knownItems())) {
     const note = (it.note || '').trim();
-    if (!note || seen.has(note) || ['結餘調整', '與原表差額'].includes(it.category)) continue;
+    if (!note || seen.has(note) || isSystemRecord(it)) continue;
     seen.add(note);
     history.push({ note, category: it.category });
     if (history.length >= 60) break;
@@ -358,9 +363,7 @@ async function fillFromAi(entry) {
 
 /** 以前用過的名稱與筆數：記事看記事，收支看全部時段同收支的紀錄（還沒讀完先用本月與上月）。 */
 function pastNames() {
-  const list = addType === 'note' ? notes.all()
-    : Object.values({ [calc.shiftMonth(month, -1)]: prevItems, ...reports.allRecords(), [month]: state.allItems() }).flat()
-      .filter((it) => it.type === addType && !['結餘調整', '與原表差額'].includes(it.category));
+  const list = addType === 'note' ? notes.all() : knownItems().filter((it) => it.type === addType && !isSystemRecord(it));
   const counts = new Map();
   for (const it of list) {
     const note = (it.note || '').trim();
@@ -517,6 +520,7 @@ function setAddType(type) {
   $('#add-amount').required = type !== 'note';
   $('#add-category').required = type !== 'note';
   $('#add-note').placeholder = type === 'note' ? '換濾心' : '全聯、麥當勞、電費';
+  showDiscard();
   fillCategories(type);
   applyUtilityPayer();
   guessFromNote();
@@ -547,6 +551,31 @@ function newNote(date) {
   $('#add-note').focus();
 }
 
+/** 送出失敗的新紀錄（含 id）留在表單，也加密留在這台裝置；存成功或按「不存這筆」才放掉。 */
+function keepPending(record) {
+  pending = record;
+  void store.setPending(record);
+  showDiscard();
+}
+
+/** 有沒存成功的那筆時，收支表單出現「不存這筆」；編輯時同一顆是「取消編輯」。 */
+function showDiscard() {
+  if (editingId) return;
+  $('#add-cancel').textContent = '不存這筆';
+  $('#add-cancel').hidden = !pending || addType === 'note';
+}
+
+/** 表單清空後帶回沒存成功的那筆（切換月份、編輯完別筆、重開 App 都一樣）。 */
+function fillPending() {
+  setAddType(pending.type);
+  $('#add-amount').value = String(pending.amount);
+  setDate(pending.date);
+  fillCategories(pending.type, pending.category);
+  categoryTouched = true;
+  $('#add-note').value = pending.note;
+  fillSelect($('#add-by'), settings.people(), pending.by);
+}
+
 function resetForm() {
   editingId = null;
   lockTypes(null);
@@ -568,6 +597,7 @@ function resetForm() {
   $('#add-delete').hidden = true;
   $('#add-error').hidden = true;
   if (view === 'add') ui.title.textContent = TITLES.add;
+  if (pending) fillPending();
 }
 
 /* ---------- 明細搜尋：有關鍵字時搜尋全部時段 ---------- */
@@ -661,6 +691,7 @@ function editRecord(id) {
   $('#add-note').value = item.note || '';
   fillSelect($('#add-by'), settings.people(), item.by);
   $('#add-submit').textContent = '更新這筆';
+  $('#add-cancel').textContent = '取消編輯';
   $('#add-cancel').hidden = false;
   $('#add-delete').hidden = false;
   show('add');
@@ -682,6 +713,7 @@ function editNote(id) {
   $('#add-repeat').value = item.repeat || '';
   fillSelect($('#add-by'), settings.people(), item.by);
   $('#add-submit').textContent = '更新這筆';
+  $('#add-cancel').textContent = '取消編輯';
   $('#add-cancel').hidden = false;
   $('#add-delete').hidden = false;
   show('add');
@@ -708,7 +740,7 @@ async function submitNote(fail) {
     }
     saved = true;
   } catch (err) {
-    setSync('error', '失敗');
+    setSync('error', err.label || '失敗');
     fail(err.message || '儲存失敗');
   } finally {
     setWorking(false);
@@ -765,14 +797,18 @@ async function submitForm(event) {
       const together = $('#add-same-all').checked && sameRecords.length ? await applyToSameName(original, payload) : 0;
       toast(`${elsewhere ? `已移${elsewhere}` : '已更新'}${together ? `，同名的 ${together} 筆一起改` : ''}`);
     } else {
-      await state.add(payload);
+      // 原樣再送一次就用同一個 id：上次其實存成功（只是沒收到回應）也不會多一筆。
+      const same = pending && JSON.stringify({ ...payload, id: pending.id, createdAt: pending.createdAt }) === JSON.stringify(pending);
+      const record = same ? pending : state.stamp(payload);
+      try { await state.add(record); } catch (err) { keepPending(record); throw err; }
+      keepPending(null);
       toast(`已記${elsewhere || '下'} ${payload.type === 'income' ? '+' : '−'}${calc.money(payload.amount)}`);
     }
     if (elsewhere) reports.refresh();
     resetForm();
     afterWrite();
   } catch (err) {
-    setSync('error', '失敗');
+    setSync('error', err.label || '失敗');
     fail(err.message || '儲存失敗');
   } finally {
     setWorking(false);
@@ -811,7 +847,11 @@ function watchMonth() {
       setSync('ok', '剛剛更新', 'month');
       toast('資料已更新');
     }
-  });
+  }, (err) => {
+    // 輪詢遇到離線、token、請求太多就顯示在同步狀態；恢復後清掉。
+    if (err) setSync('error', err.label, 'month');
+    else if (syncStatus.month.state === 'error') setSync('ok', '已同步', 'month');
+  }, state.currentSha);
 }
 
 async function switchMonth(target = month, refreshSettings = false) {
@@ -834,7 +874,7 @@ async function switchMonth(target = month, refreshSettings = false) {
     render();
     return true;
   } catch (err) {
-    setSync('error', '讀取失敗');
+    setSync('error', err.label || '讀取失敗');
     toast(err.message || '讀取失敗');
     return false;
   } finally {
@@ -930,9 +970,9 @@ function bind() {
   asButtons($('#add-by'));
   asButtons($('#add-repeat'));
   $('#add-note').addEventListener('input', () => { guessFromNote(); renderNoteSuggest(); });
-  // 第一次點內容時讀全部月份，之後的提示才有以前的名稱。
+  // 第一次點內容時讀全部月份，之後的提示與分類才看得到以前的紀錄；讀完前已經打的字再判斷一次。
   $('#add-note').addEventListener('focus', () => {
-    if (addType !== 'note' && !reports.allLoaded()) reports.loadAll().then(() => renderNoteSuggest(), () => {});
+    if (addType !== 'note' && !reports.allLoaded()) reports.loadAll().then(() => { renderNoteSuggest(); guessFromNote(); }, () => {});
   });
   // 晚一點收，點提示時不會先被收掉。
   $('#add-note').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#add-note')) renderNoteSuggest(false); }, 200));
@@ -953,7 +993,10 @@ function bind() {
     applyUtilityPayer();
   });
 
-  $('#add-cancel').addEventListener('click', () => resetForm());
+  $('#add-cancel').addEventListener('click', () => {
+    if (!editingId) keepPending(null);
+    resetForm();
+  });
 
   $('#add-delete').addEventListener('click', async () => {
     const isNote = addType === 'note';
@@ -968,7 +1011,7 @@ function bind() {
       toast('已刪除');
       removed = true;
     } catch (err) {
-      setSync('error', '刪除失敗');
+      setSync('error', err.label || '刪除失敗');
       toast(err.message || '刪除失敗');
     } finally {
       setWorking(false);
@@ -1113,7 +1156,7 @@ function bindSettings() {
 
       render();
     } catch (err) {
-      setSync('error', '設定失敗');
+      setSync('error', err.label || '設定失敗');
       toast(err.message || '操作失敗');
       return;
     } finally {
@@ -1136,7 +1179,7 @@ async function unlockAccount(key, fresh) {
     await start();
     if (!remembered) toast('這個瀏覽器無法記住登入，下次仍需用專屬連結開啟');
   } catch (err) {
-    if (err.code === 'revoked' && !fresh) await LinkKey.forget();
+    if (err.code === 'revoked' && !fresh) await Promise.all([LinkKey.forget(), store.clearCache()]);
     showLock(err.message === '找不到 secret.json' ? '這個網站還沒設定。請在電腦上執行 npm run setup 後重新發布。' : err.message || '無法開啟帳本');
   } finally {
     unlocking = false;
@@ -1171,15 +1214,17 @@ async function start() {
     syncNotes();
     setSync('ok', '已同步');
   } catch (err) {
-    setSync('error', '失敗');
+    setSync('error', err.label || '失敗');
     toast(err.message || '讀取失敗');
   } finally {
     setWorking(false);
   }
 
   ui.app.hidden = false;
+  pending = await store.pending();
   resetForm();
   show('add');
+  if (pending) toast('上次沒存成功的那筆已帶回');
 }
 
 async function boot() {
@@ -1198,7 +1243,6 @@ async function boot() {
   });
   notes.onChange(() => { if (!working && view === 'calendar') render(); });
   if (store.isLocal()) return start();
-  store.clearLegacy();
   // LINE 等內建瀏覽器帶著連結開啟：先請使用者改用瀏覽器，選「先在這裡使用」才讀金鑰。
   await OpenGuide.gate();
   let found;

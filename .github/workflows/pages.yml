@@ -23,8 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: 寫入版本號讓瀏覽器偵測更新
-        run: echo "{\"version\":\"${{ github.sha }}\"}" > public/version.json
       - name: 上傳 public/
         uses: actions/upload-pages-artifact@v3
         with:

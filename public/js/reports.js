@@ -1,15 +1,15 @@
-import * as store from './store.js?v=6bcd9ecda83a2072';
-import * as billing from './billing.js?v=6bcd9ecda83a2072';
-import { monthKey, money, isAdjustment } from './calc.js?v=6bcd9ecda83a2072';
-import { ReportCharts } from './report-charts.js?v=6bcd9ecda83a2072';
-import { esc } from './html.js?v=6bcd9ecda83a2072';
-import { expenseTile, offsetCat } from './views.js?v=6bcd9ecda83a2072';
+import * as store from './store.js?v=edbc994ec7bb212a';
+import * as billing from './billing.js?v=edbc994ec7bb212a';
+import { monthKey, todayKey, money, isAdjustment } from './calc.js?v=edbc994ec7bb212a';
+import { ReportCharts } from './report-charts.js?v=edbc994ec7bb212a';
+import { esc } from './html.js?v=edbc994ec7bb212a';
+import { expenseTile, offsetCat } from './views.js?v=edbc994ec7bb212a';
 const amount = (n) => n === null || n === undefined ? '—' : money(n);
 let root, context, year = monthKey().slice(0, 4), mode = 'year', shareScope = 'year', shareTop = 'amount', sharePick = '食';
 let changedData = false, shownError = '';
 /** 房貸是已結清的歷史紀錄，載入一次；undefined 表示還沒讀。 */
 let loan;
-let records = {}, versions = new Map(), active = false, initialized = false, running = null, error = '', lastSync = null;
+let records = {}, versions = new Map(), active = false, initialized = false, running = null, error = '', errorLabel = '', lastSync = null;
 /** 目錄有、還沒讀過的月份；畫面要的月份讀到就先畫，其餘在背景讀。 */
 let missing = new Set(), waiting = false;
 let revision = 0;
@@ -105,7 +105,7 @@ export async function refresh() {
         const years = neededYears();
         if (years) queue.sort((a, b) => years.has(b.month.slice(0, 4)) - years.has(a.month.slice(0, 4)));
         const batch = queue.splice(0, 4), batchRevision = revision;
-        const data = await Promise.all(batch.map((f) => store.loadMonth(f.month)));
+        const data = await Promise.all(batch.map((f) => store.loadMonthAt(f.month, f.sha)));
         if (revision !== batchRevision) throw new Error('同步期間有新變更，請稍後重試');
         for (const d of data) { records[d.month] = d.items; versions.set(d.month, d.sha); missing.delete(d.month); }
         changedData = true;
@@ -113,9 +113,9 @@ export async function refresh() {
       }
       error = ''; lastSync = new Date();
       return true;
-    } catch (err) { error = err.message || '年度資料同步失敗'; return false; }
+    } catch (err) { error = err.message || '年度資料同步失敗'; errorLabel = err.label || '同步失敗'; return false; }
     finally {
-      running = null; context.sync?.(error ? 'error' : 'ok', error ? '同步失敗' : '已同步');
+      running = null; context.sync?.(error ? 'error' : 'ok', error ? errorLabel : '已同步');
       if (changedData || error !== shownError) draw(); else syncTitle();
     }
   })();
@@ -147,6 +147,16 @@ function elapsed(target) {
   const now = monthKey();
   return target < now.slice(0, 4) ? 12 : target > now.slice(0, 4) ? 0 : Number(now.slice(-2));
 }
+
+/** 和今年比的去年同期：去年 1–n 月，但今年還沒過的日子不算（本月只到今天的日期，之後的月份不算）。 */
+function lastYearToDate(n) {
+  const today = todayKey(), current = Number(today.slice(5, 7)), day = Number(today.slice(8, 10));
+  const mappings = context.settings()?.billingGroups;
+  return monthsFor(String(Number(today.slice(0, 4)) - 1)).slice(0, Math.min(n, current)).map((m, i) => i + 1 < current ? m
+    : { ...billing.transactionSummary(billing.throughDay(records[m.month] || [], day), mappings), month: m.month });
+}
+/** 今天的月/日，tooltip 寫去年同期算到哪一天。 */
+const todayMonthDay = () => `${Number(todayKey().slice(5, 7))}/${Number(todayKey().slice(8, 10))}`;
 
 /** 年度選單的提示：最後同步時間；同步沒有新資料時只更新這裡。 */
 function syncTitle() {
@@ -200,10 +210,10 @@ function draw() {
   if (focusId) { const el = document.getElementById(focusId); el?.focus({ preventScroll: true }); if (caret && el) el.setSelectionRange(...caret); }
 }
 
-function summaryTiles(totals, label, previous) {
+function summaryTiles(totals, label, previous, title = '') {
   const pct = billing.percentChange(totals.total, previous?.total);
   // 和本月的支出格同一個減法，年度只是把月份加總。
-  return `<div class="tiles billing-tiles billing-summary">${expenseTile('家庭總支出', amount(totals.total), { text: `${label}${previous && pct !== null ? `\n較去年同期${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : ''}` }, totals, amount)}</div>`;
+  return `<div class="tiles billing-tiles billing-summary">${expenseTile('家庭總支出', amount(totals.total), { text: `${label}${previous && pct !== null ? `\n較去年同期${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : ''}`, title }, totals, amount)}</div>`;
 }
 
 const signed = (n) => `${n > 0 ? '+' : '−'}${money(Math.abs(n))}`;
@@ -231,17 +241,13 @@ const fmt = (n) => `${n < 0 ? '−' : ''}${money(Math.abs(n))}`;
 const tipAttr = (tip) => tip ? ` title="${esc(tip)}"` : '';
 const day = (date) => String(date || '').slice(5).replace('-', '/');
 
-/** 某月算進月結的交易（同 transactionSummary）：標上大項、項目與帶號金額，公積金名下的收入抵扣日常。 */
+/** 某月算進月結的支出（billing.ledgerEntries，和 transactionSummary 同一份規則）：標上項目，公積金名下的收入是負的。 */
 function monthEntries(month) {
   if (!entryCache.has(month)) {
-    const mappings = context.settings()?.billingGroups;
-    entryCache.set(month, (records[month] || []).flatMap((it) => {
-      const income = it.type === 'income';
-      if (isAdjustment(it) || (income ? it.by !== billing.FUND_PAYER : it.type !== 'expense')) return [];
-      const group = income ? '日常' : billing.expenseGroup(it, mappings);
-      const item = it.category.startsWith(`${group}／`) ? it.category.slice(group.length + 1) : it.category;
-      return [{ date: it.date, by: it.by, note: it.note, group, item, amount: income ? -it.amount : it.amount }];
-    }));
+    entryCache.set(month, billing.ledgerEntries(records[month] || [], context.settings()?.billingGroups)
+      .filter((e) => e.group !== '收入')
+      .map(({ it, group, amount }) => ({ date: it.date, by: it.by, note: it.note, group, amount,
+        item: it.category.startsWith(`${group}／`) ? it.category.slice(group.length + 1) : it.category })));
   }
   return entryCache.get(month);
 }
@@ -491,11 +497,11 @@ function bankView() {
 }
 
 function yearView() {
-  const n = elapsed(year), months = monthsFor(year);
+  const n = elapsed(year), months = monthsFor(year), thisYear = year === monthKey().slice(0, 4);
   const totals = billing.reportTotals(months.slice(0, n));
-  const previous = billing.reportTotals(monthsFor(String(Number(year) - 1)).slice(0, n));
-  const label = n === 0 ? '未到年度' : `${periodLabel(n)}${year === monthKey().slice(0, 4) ? '（含本月）' : ''}`;
-  return `${summaryTiles(totals, label, n ? previous : null)}
+  const previous = billing.reportTotals(thisYear ? lastYearToDate(n) : monthsFor(String(Number(year) - 1)).slice(0, n));
+  const label = n === 0 ? '未到年度' : `${periodLabel(n)}${thisYear ? '（含本月）' : ''}`;
+  return `${summaryTiles(totals, label, n ? previous : null, thisYear ? `去年同期只算到 ${todayMonthDay()}` : '')}
     ${charts.monthly(year)}
     ${yearTable(months, n, totals)}`;
 }
@@ -550,18 +556,20 @@ function yearTable(months, n, totals) {
 const COMPARE_ROWS = [['房', '房'], ['女兒', '女兒'], ['兒子', '兒子'], ['日常', '扣除列項後開銷'], ['', '月消費總額（不含水電氣）'], ['水電氣', '水電氣'], ['', '家庭總支出'], ['收入']];
 
 function compareView() {
-  const years = charts.years().sort((a, b) => b - a), n = elapsed(year);
+  const years = charts.years().sort((a, b) => b - a), n = elapsed(year), thisYear = monthKey().slice(0, 4);
   const options = charts.itemOptions();
   const itemMonths = new Map();
-  for (const y of new Set(years.flatMap((y) => [y, String(Number(y) - 1)]))) {
-    itemMonths.set(y, monthsFor(y).slice(0, n).map((month) => ({ month, entries: billing.monthItems(month) })));
-  }
+  const withEntries = (months) => months.map((month) => ({ month, entries: billing.monthItems(month) }));
+  for (const y of new Set(years.flatMap((y) => [y, String(Number(y) - 1)]))) itemMonths.set(y, withEntries(monthsFor(y).slice(0, n)));
+  // 今年那一欄的增減和年度頁同一個基準：去年只算到今天的日期。
+  itemMonths.set('去年同期', withEntries(lastYearToDate(n)));
+  const previousOf = (y) => y === thisYear ? '去年同期' : String(Number(y) - 1);
   const sum = (y, key) => {
     const values = itemMonths.get(y).map(({ month, entries }) => billing.itemValue(month, key, entries));
     return values.length ? values.reduce((s, v) => s + v, 0) : null;
   };
   const cells = (key, item = '') => years.map((y) => {
-    const current = sum(y, key), prev = sum(String(Number(y) - 1), key);
+    const current = sum(y, key), prev = sum(previousOf(y), key);
     const tip = monthsTip(itemMonths.get(y).map(({ month, entries }) => [month.month, billing.itemValue(month, key, entries)]));
     return `<td${current === null ? '' : tipAttr(tip)}>${amount(current)}${deltaBadge(current, prev, item === '收入')}</td>`;
   }).join('');
@@ -575,7 +583,7 @@ function compareView() {
     const body = open ? items.map((o) => `<tr class="item-row"><th scope="row">${esc(o.item)}</th>${cells(o.key, o.item)}</tr>`).join('') : '';
     return `<tbody>${head}${body}</tbody>`;
   };
-  return `${charts.growth()}<div class="card"><h3 class="section-title" title="增減以去年同期為基準；去年為零或資料不足不計百分比">各年 ${n ? periodLabel(n) : '同期'}</h3>
+  return `${charts.growth()}<div class="card"><h3 class="section-title" title="增減以去年同期為基準，今年那欄的去年只算到 ${todayMonthDay()}；去年為零或資料不足不計百分比">各年 ${n ? periodLabel(n) : '同期'}</h3>
     <div class="report-table-wrap" tabindex="0" aria-label="可左右捲動跨年比較"><table class="report-table group-table"><thead><tr><th scope="col">項目</th>${years.map((y) => `<th scope="col">${y}</th>`).join('')}</tr></thead>
       ${COMPARE_ROWS.map(row).join('')}
     </table></div></div>`;

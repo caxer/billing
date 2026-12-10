@@ -1,10 +1,11 @@
 // 這個月有哪些紀錄。寫入一律走 mutate()，因為兩支手機可能同時改。
 
-import * as store from './store.js?v=6bcd9ecda83a2072';
-import { monthKey } from './calc.js?v=6bcd9ecda83a2072';
+import * as store from './store.js?v=edbc994ec7bb212a';
+import { monthKey } from './calc.js?v=edbc994ec7bb212a';
 
 let month = monthKey();
 let items = [];
+let sha = null; // items 對應的雲端版本：載入、重讀或自己寫入後的 sha，輪詢比對用
 const listeners = new Set();
 let revision = 0;
 let loadSequence = 0;
@@ -12,6 +13,7 @@ let writes = Promise.resolve();
 
 export const currentMonth = () => month;
 export const allItems = () => items;
+export const currentSha = () => sha;
 
 export function onChange(fn) {
   listeners.add(fn);
@@ -36,6 +38,7 @@ export async function load(target = month) {
   }
   month = target;
   items = data.items;
+  sha = data.sha;
   revision++;
   notify();
   return items;
@@ -47,6 +50,7 @@ export async function reload() {
   const request = revision;
   const data = await store.loadMonth(target);
   if (target !== month || request !== revision) throw new Error('資料讀取期間有變更，稍後重試');
+  sha = data.sha;
   if (JSON.stringify(data.items) === JSON.stringify(items)) return false;
   revision++;
   items = data.items;
@@ -56,7 +60,7 @@ export async function reload() {
 
 /**
  * 改紀錄。fn 直接改傳入的陣列；回傳 false 代表取消，不會寫入。
- * 撞到 409 就重讀重試，最多三次。
+ * 撞到 409 就重讀重試（store.mutateFile），最多三次。
  */
 export const mutate = (fn) => mutateMonth(month, fn);
 
@@ -71,31 +75,32 @@ function queued(task) {
 export const mutateMonth = (target, fn) => queued(() => writeMutation(target, fn));
 
 async function writeMutation(target, fn) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const fresh = await store.loadMonth(target);
+  const written = await store.mutateFile(() => store.loadMonth(target), (fresh) => {
     const draft = structuredClone(fresh.items);
-    if (fn(draft) === false) return false;
-    try {
-      await store.saveMonth(target, draft, fresh.sha);
-      if (month === target) {
-        revision++;
-        items = draft;
-        notify();
-      }
-      return true;
-    } catch (err) {
-      if (!err.conflict) throw err;
-    }
+    return fn(draft) === false ? false : draft;
+  }, (draft, base) => store.saveMonth(target, draft, base));
+  if (!written) return false;
+  if (month === target) {
+    revision++;
+    items = written.value;
+    sha = written.sha;
+    notify();
   }
-  throw new Error('另一支手機正在修改，請稍後再試一次');
+  return true;
 }
 
-/** 新增一筆，存進日期所在的月份。呼叫端必須給 date、amount、category、by、type。 */
-const stamp = (entry) => ({ ...entry, id: crypto.randomUUID(), createdAt: new Date().toISOString() });
-export const add = (entry) => {
-  const record = stamp(entry);
-  return mutateMonth(entry.date.slice(0, 7), (list) => list.push(record));
-};
+/** 新紀錄補上 id 與建立時間。 */
+export const stamp = (entry) => ({ ...entry, id: crypto.randomUUID(), createdAt: new Date().toISOString() });
+
+/**
+ * 新增一筆（先用 stamp 給好 id），存進日期所在的月份。同一個 id 已經在了（上次其實存成功，只是沒收到回應）
+ * 就不再寫、不會多一筆，重讀這個月讓畫面看得到。
+ */
+export async function add(record) {
+  const target = record.date.slice(0, 7);
+  if (await mutateMonth(target, (list) => !list.some((it) => it.id === record.id) && list.push(record))) return;
+  if (target === month) await load(month);
+}
 
 /** 同一個月新增多筆，一次寫入；skip(該月紀錄) 為真時不寫，回傳 false。 */
 export const addMany = (entries, skip = () => false) => {

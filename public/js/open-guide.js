@@ -1,4 +1,4 @@
-// Shared by billing, salary and teacher. Keep the three copies identical (node scripts/link-key.mjs --sync).
+// Shared by billing and teacher. Keep the two copies identical (node scripts/link-key.mjs --sync).
 // 首次開啟指引：LINE 等 App 內建瀏覽器無法加到主畫面，帶著專屬連結開啟時先請使用者改用 Safari／瀏覽器；
 // 手機瀏覽器登入後提示加到主畫面（Android 支援時一鍵安裝）。畫面與樣式都在這裡，不依賴各網站的 CSS。
 // 用法：讀金鑰前 await OpenGuide.gate()；登入成功後 OpenGuide.afterLogin({ fresh })。

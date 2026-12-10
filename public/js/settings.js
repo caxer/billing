@@ -1,8 +1,8 @@
 // 設定：分類、人物、每月額度。
 // 私人 repo 的 settings.json 是真正來源；public/settings.json 只是首次寫入前的預設值。
 
-import * as store from './store.js?v=6bcd9ecda83a2072';
-import { upgradeSettings, isMember, monthlyBudget } from './billing.js?v=6bcd9ecda83a2072';
+import * as store from './store.js?v=edbc994ec7bb212a';
+import { upgradeSettings, isMember, monthlyBudget } from './billing.js?v=edbc994ec7bb212a';
 
 let current = null;
 let writes = Promise.resolve();
@@ -61,24 +61,17 @@ export function budgetFor(person, month) {
 }
 
 /**
- * 改設定後存檔。存之前先重讀一次 sha：
+ * 改設定後存檔。存之前先重讀一次 sha（store.mutateFile）：
  * 設定在這支手機、其他手機或後台都可能改過，沿用舊 sha 一定會 409。
  */
 export function save(mutator) {
   const operation = writes.then(async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const fresh = await store.loadSettings();
+    const written = await store.mutateFile(store.loadSettings, (fresh) => {
       const next = upgradeSettings(fresh.settings || current);
       mutator(next);
-      try {
-        await store.saveSettings(next, fresh.sha);
-        current = next;
-        return;
-      } catch (err) {
-        if (!err.conflict) throw err;
-      }
-    }
-    throw new Error('另一支手機正在修改設定，請稍後再試一次');
+      return next;
+    }, store.saveSettings);
+    current = written.value;
   });
   writes = operation.catch(() => {});
   return operation;
