@@ -1,7 +1,7 @@
 // 這個月有哪些紀錄。寫入一律走 mutate()，因為兩支手機可能同時改。
 
-import * as store from './store.js?v=edbc994ec7bb212a';
-import { monthKey } from './calc.js?v=edbc994ec7bb212a';
+import * as store from './store.js?v=916cdbf37ea63d10';
+import { monthKey } from './calc.js?v=916cdbf37ea63d10';
 
 let month = monthKey();
 let items = [];

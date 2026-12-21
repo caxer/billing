@@ -1,10 +1,10 @@
 // 看板、統計與設定的畫面組裝。全部輸出 HTML 字串，事件在 app.js 綁。
 
-import * as calc from './calc.js?v=edbc994ec7bb212a';
-import { budgetFor, all as allSettings } from './settings.js?v=edbc994ec7bb212a';
-import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES, percentChange, throughDay } from './billing.js?v=edbc994ec7bb212a';
-import { esc } from './html.js?v=edbc994ec7bb212a';
-import { holidayName } from './holidays.js?v=edbc994ec7bb212a';
+import * as calc from './calc.js?v=916cdbf37ea63d10';
+import { budgetFor, all as allSettings } from './settings.js?v=916cdbf37ea63d10';
+import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES, percentChange, throughDay } from './billing.js?v=916cdbf37ea63d10';
+import { esc } from './html.js?v=916cdbf37ea63d10';
+import { holidayName } from './holidays.js?v=916cdbf37ea63d10';
 
 /** 較上月：period 寫比的是上月哪幾天，放 tooltip。 */
 const changeSub = (cur, prev, period) => {
@@ -334,8 +334,9 @@ export function settings(ctx) {
         <div class="budget-head"><span class="budget-title">${calc.monthLabel(month)}支出額度</span>
           <span class="budget-num">${totalLimit ? `合計 ${calc.money(totalLimit)} 元` : '未設定'}</span></div>
         ${people.map((person, index) => {
-          // 土銀是水電氣的年度預算，其他人是每月額度。
+          // 土銀是水電氣的年度預算，記帳人是每月額度；郵局、公積金不列：改名整本帳會斷，月額度也用不到。
           const yearly = person === UTILITY_PAYER;
+          if (!yearly && !isMember(person)) return '';
           const period = yearly ? month.slice(0, 4) : month;
           const limit = yearly ? utilityBudget({ budgets }, period) : budgetFor(person, month);
           return `

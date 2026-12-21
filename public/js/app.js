@@ -1,20 +1,20 @@
 // 進入點：解鎖、分頁切換、記帳表單、每月導覽、輪詢同步。
 
-import * as store from './store.js?v=edbc994ec7bb212a';
-import * as state from './state.js?v=edbc994ec7bb212a';
-import * as notes from './notes.js?v=edbc994ec7bb212a';
-import * as settings from './settings.js?v=edbc994ec7bb212a';
-import * as calc from './calc.js?v=edbc994ec7bb212a';
-import * as views from './views.js?v=edbc994ec7bb212a';
-import { readStored, writeStored } from './storage.js?v=edbc994ec7bb212a';
-import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson, isSystemRecord } from './billing.js?v=edbc994ec7bb212a';
-import * as reports from './reports.js?v=edbc994ec7bb212a';
-import { initLoginScreen } from './login-screen.js?v=edbc994ec7bb212a';
-import './open-guide.js?v=edbc994ec7bb212a';
-import * as ai from './ai.js?v=edbc994ec7bb212a';
-import { preparePhoto } from './photo.js?v=edbc994ec7bb212a';
-import { asButtons, enhance } from './choices.js?v=edbc994ec7bb212a';
-import { applyAliases, suggestNames } from './rules.js?v=edbc994ec7bb212a';
+import * as store from './store.js?v=916cdbf37ea63d10';
+import * as state from './state.js?v=916cdbf37ea63d10';
+import * as notes from './notes.js?v=916cdbf37ea63d10';
+import * as settings from './settings.js?v=916cdbf37ea63d10';
+import * as calc from './calc.js?v=916cdbf37ea63d10';
+import * as views from './views.js?v=916cdbf37ea63d10';
+import { readStored, writeStored } from './storage.js?v=916cdbf37ea63d10';
+import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson, isSystemRecord } from './billing.js?v=916cdbf37ea63d10';
+import * as reports from './reports.js?v=916cdbf37ea63d10';
+import { initLoginScreen } from './login-screen.js?v=916cdbf37ea63d10';
+import './open-guide.js?v=916cdbf37ea63d10';
+import * as ai from './ai.js?v=916cdbf37ea63d10';
+import { preparePhoto } from './photo.js?v=916cdbf37ea63d10';
+import { asButtons, enhance } from './choices.js?v=916cdbf37ea63d10';
+import { applyAliases, suggestNames } from './rules.js?v=916cdbf37ea63d10';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -33,6 +33,9 @@ const TITLES = { add: '記帳', calendar: '行事曆', stats: '本月', records:
 
 let view = 'add';
 let month = calc.monthKey();
+// 看的是本月：開著跨月時跟著換到新的本月，新的一筆預設今天。自己切到別的月份（‹ ›、年月快選、月表）才留在那個月。
+let followToday = true;
+let formDay = calc.todayKey(); // 表單上次重設的日子：開著過夜，回到 App 時日期要換成今天
 let prevItems = [];
 let categoryType = 'expense';
 let editingId = null;
@@ -44,6 +47,7 @@ let theme = readStored('spa-theme') || 'auto';
 let working = false;
 let dataReady = false;
 let unlocking = false;
+let unlockRetry = null; // 開啟時連不到網站：這次的金鑰 { key, fresh }，網路恢復、回到 App 時再開一次
 let stopWatching = () => {};
 const filters = { query: '', by: '', category: '', sort: 'date', dir: 'desc' };
 
@@ -87,9 +91,18 @@ async function syncSettings() {
 }
 setInterval(syncSettings, 60000);
 
+/** 回到 App（切回來或從背景還原）：開啟時沒網路就再開一次；看有沒有新版、設定有沒有改，開著過夜或跨月時表單換成今天。 */
+function resumed() {
+  retryUnlock();
+  checkVersion();
+  syncSettings();
+  refreshBlankForm();
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { checkVersion(); syncSettings(); }
+  if (document.visibilityState === 'visible') resumed();
 });
+addEventListener('pageshow', (e) => { if (e.persisted) resumed(); });
+addEventListener('online', () => retryUnlock());
 
 /** 還沒決定這支手機是誰時問一次；不問的話所有裝置都會落到名單第一個人。 */
 function askWho() {
@@ -166,8 +179,9 @@ function applyTheme() {
 
 /* ---------- 分頁 ---------- */
 
+/** 換分頁；到記帳頁時表單沒填就重設。開著跨月要先切到新的本月時，回傳切月的 Promise。 */
 function show(next) {
-  if (working) return;
+  if (working) return null;
   view = next;
   for (const tab of document.querySelectorAll('.tab')) {
     tab.classList.toggle('is-on', tab.dataset.view === next);
@@ -177,18 +191,27 @@ function show(next) {
   for (const sec of document.querySelectorAll('.view')) {
     sec.hidden = sec.id !== `view-${next}`;
   }
-  ui.title.textContent = next === 'add' && editingId ? editTitle() : TITLES[next];
+  ui.title.textContent = next === 'add' ? addTitle() : TITLES[next];
   ui.monthNav.hidden = next === 'add' || next === 'billing';
   togglePicker(false);
   reports.setActive(next === 'billing');
   renderSync();
-  if (next === 'add' && !editingId && !$('#add-amount').value && !$('#add-note').value) resetForm();
+  const switching = next === 'add' ? refreshBlankForm(true) : null;
   if (next === 'add') refreshFormOptions();
   if (next === 'calendar') syncNotes();
   render();
+  return switching;
 }
 
 const editTitle = () => (addType === 'note' ? '編輯記事' : '編輯紀錄');
+
+/** 記帳頁標題：自己切到別的月份時標出來（記帳 · 11 月，別的年份 2025/11），新的一筆預設記在那個月的 1 日。 */
+function addTitle() {
+  if (editingId) return editTitle();
+  if (followToday || month === calc.monthKey()) return TITLES.add;
+  const [y, m] = month.split('-');
+  return `${TITLES.add} · ${y === calc.monthKey().slice(0, 4) ? `${Number(m)} 月` : `${y}/${Number(m)}`}`;
+}
 
 /** 打開行事曆或手動同步時重讀記事，別支手機記的會跟著出現。 */
 async function syncNotes() {
@@ -293,6 +316,8 @@ function guessFromNote() {
 
 const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 let aiBusy = false, aiCategoryRun = 0, listening = null;
+// 表單每次重設或打開別筆就加一：說一筆、拍收據回來時表單已經換了就不填。打開別筆時另外用 aiAbort 取消請求。
+let formRun = 0, aiAbort = null;
 
 function renderAiTools() {
   $('#ai-tools').hidden = !ai.available();
@@ -329,21 +354,52 @@ function markAi(category) {
   return true;
 }
 
+let categoryAsk = null; // 進行中的 AI 分類 { note, run, done }：打完內容直接按「記下來」時等它回來再存
+
 /** 關鍵字與以前的紀錄判斷不出來時，離開「內容」欄位後請 Claude 判斷分類。 */
-async function aiCategory() {
+function aiCategory() {
   const note = $('#add-note').value.trim();
   if (!ai.available() || aiBusy || categoryTouched || editingId || addType === 'note' || !note || !$('#add-category-auto').hidden) return;
   const run = ++aiCategoryRun;
   $('#add-category-auto').textContent = 'AI…';
   $('#add-category-auto').hidden = false;
-  try {
-    const entry = await ai.parseEntry({ text: note, ...aiContext() });
-    if (run !== aiCategoryRun || categoryTouched || editingId || $('#add-note').value.trim() !== note) return;
-    if (entry.type !== addType && entry.category) setAddType(entry.type);
-    if (!entry.category || !markAi(entry.category)) $('#add-category-auto').hidden = true;
-  } catch (err) {
-    if (run === aiCategoryRun) { $('#add-category-auto').hidden = true; toast(err.message); }
-  }
+  const ask = { note, run };
+  ask.done = (async () => {
+    try {
+      const entry = await ai.parseEntry({ text: note, ...aiContext() });
+      if (run !== aiCategoryRun || categoryTouched || editingId || $('#add-note').value.trim() !== note) return;
+      if (entry.type !== addType && entry.category) setAddType(entry.type);
+      if (!entry.category || !markAi(entry.category)) $('#add-category-auto').hidden = true;
+    } catch (err) {
+      if (run === aiCategoryRun) { $('#add-category-auto').hidden = true; toast(err.message); }
+    } finally {
+      if (categoryAsk === ask) categoryAsk = null;
+    }
+  })();
+  categoryAsk = ask;
+}
+
+/**
+ * 打完內容直接按「記下來」：離開內容欄位送出的 AI 分類還沒回來就等它（最多 8 秒），存的才是 AI 選的分類，
+ * 不另外再問；失敗或逾時就用目前的分類，晚回來的結果不填。等的時候按鈕顯示「分類中…」，表單鎖住。
+ * 沒有要等的回傳 null：不讓出執行緒，連按兩下仍只存一筆。
+ */
+function waitAiCategory() {
+  const ask = categoryAsk;
+  if (!ask || editingId || ask.run !== aiCategoryRun || ask.note !== $('#add-note').value.trim()) return null;
+  setWorking(true);
+  $('#add-submit').textContent = '分類中…';
+  let timer;
+  const tooSlow = new Promise((resolve) => { timer = setTimeout(resolve, 8000, true); });
+  return Promise.race([ask.done.then(() => false), tooSlow]).then((late) => {
+    clearTimeout(timer);
+    if (late && ask.run === aiCategoryRun) {
+      aiCategoryRun++;
+      $('#add-category-auto').hidden = true;
+    }
+    setWorking(false);
+    $('#add-submit').textContent = '記下來';
+  });
 }
 
 /** 把 Claude 判斷的一筆填進表單，日期在別的月份就先切過去；不自動送出，讓人確認。 */
@@ -406,21 +462,32 @@ async function runAi(request, label) {
   if (aiBusy || working) { aiStatus(''); toast('正在處理上一筆，稍後再試一次'); return; }
   // 說一筆、拍收據一律是新增；正在編輯舊紀錄時先放掉，不然按「更新這筆」會蓋掉那筆。
   if (editingId) resetForm();
+  const run = formRun, controller = new AbortController();
   aiBusy = true;
+  aiAbort = controller;
   aiCategoryRun++;
   for (const id of ['#ai-voice', '#ai-photo']) $(id).disabled = true;
   aiStatus(`${label} · AI 判斷中…`);
   try {
-    const entry = await ai.parseEntry({ ...request, ...aiContext() });
+    const entry = await ai.parseEntry({ ...request, ...aiContext(), signal: controller.signal });
+    // 等的時候打開了別筆或表單重設過（自己記了一筆、取消、換月份）：不填，免得蓋掉那筆。
+    if (run !== formRun) throw new Error('表單已換');
     await fillFromAi(entry);
     aiStatus(`${label} · 已填好，確認後按「記下來」`);
   } catch (err) {
     aiStatus('');
-    toast(err.message || 'AI 判斷失敗');
+    toast(controller.signal.aborted || run !== formRun ? '表單已換成別筆，AI 結果沒有填入' : err.message || 'AI 判斷失敗');
   } finally {
     aiBusy = false;
+    if (aiAbort === controller) aiAbort = null;
     for (const id of ['#ai-voice', '#ai-photo']) $(id).disabled = false;
   }
+}
+
+/** 打開別筆（或從行事曆打開記事）：表單換人了，進行中的說一筆、拍收據取消，結果不填。 */
+function leaveForm() {
+  formRun++;
+  aiAbort?.abort();
 }
 
 /**
@@ -544,11 +611,16 @@ function lockTypes(kind) {
 
 /** 從行事曆新增記事：保留記帳草稿，只把類型切成記事並帶入日期。 */
 function newNote(date) {
-  show('add');
-  if (editingId) resetForm();
-  setAddType('note');
-  setDate(date);
-  $('#add-note').focus();
+  const fill = () => {
+    if (editingId) resetForm();
+    setAddType('note');
+    setDate(date);
+    $('#add-note').focus();
+  };
+  // 開著跨月時先切到新的本月（會重設表單），切完才換成記事。
+  const switching = show('add');
+  if (switching) switching.then(fill);
+  else fill();
 }
 
 /** 送出失敗的新紀錄（含 id）留在表單，也加密留在這台裝置；存成功或按「不存這筆」才放掉。 */
@@ -584,20 +656,34 @@ function resetForm() {
   $('#add-same-all').checked = false;
   categoryTouched = false;
   aiCategoryRun++;
+  formRun++;
   aiStatus('');
   $('#add-category-auto').hidden = true;
   $('#add-form').reset();
   $('#add-repeat').value = '';
   renderNoteSuggest(false);
-  setDate(month === calc.monthKey() ? calc.todayKey() : `${month}-01`);
+  formDay = calc.todayKey();
+  setDate(followToday || month === calc.monthKey() ? formDay : `${month}-01`);
   fillSelect($('#add-by'), settings.people(), me);
   setAddType('expense');
   $('#add-submit').textContent = '記下來';
   $('#add-cancel').hidden = true;
   $('#add-delete').hidden = true;
   $('#add-error').hidden = true;
-  if (view === 'add') ui.title.textContent = TITLES.add;
+  if (view === 'add') ui.title.textContent = addTitle();
   if (pending) fillPending();
+}
+
+/**
+ * 表單沒填（沒金額、沒內容、不在編輯、沒有沒存成功的那筆、AI 沒在填）時重設，開著過夜或跨月時日期才會是今天：
+ * 看的是本月就切到新的本月（回傳切月的 Promise）；自己切到別的月份就留在那裡。
+ * always 為真（切到記帳頁）一律重設，否則（回到 App）只在換日時重設。
+ */
+function refreshBlankForm(always = false) {
+  if (!dataReady || working || aiBusy || editingId || pending || $('#add-amount').value || $('#add-note').value) return null;
+  if (followToday && month !== calc.monthKey()) return switchMonth(calc.monthKey());
+  if (always || formDay !== calc.todayKey()) resetForm();
+  return null;
 }
 
 /* ---------- 明細搜尋：有關鍵字時搜尋全部時段 ---------- */
@@ -682,6 +768,7 @@ function editRecord(id) {
   if (working) return;
   const item = state.allItems().find((it) => it.id === id);
   if (!item) return;
+  leaveForm();
   editingId = id;
   setAddType(item.type);
   lockTypes(item.type);
@@ -702,6 +789,7 @@ function editNote(id) {
   if (working) return;
   const item = notes.all().find((it) => it.id === id);
   if (!item) return;
+  leaveForm();
   editingId = id;
   sameRecords = [];
   $('#add-same').hidden = true;
@@ -760,6 +848,9 @@ async function submitForm(event) {
   error.hidden = true;
   if (!dataReady) return fail('資料尚未載入，請按右上角同步重試');
   if (addType === 'note') return submitNote(fail);
+  // AI 分類還在跑就等它回來再組這一筆（金額不對會被擋下，不必等）。
+  const waiting = calc.parseAmount($('#add-amount').value) ? waitAiCategory() : null;
+  if (waiting) await waiting;
   const amount = calc.parseAmount($('#add-amount').value);
   const payload = {
     type: addType,
@@ -802,7 +893,10 @@ async function submitForm(event) {
       const record = same ? pending : state.stamp(payload);
       try { await state.add(record); } catch (err) { keepPending(record); throw err; }
       keepPending(null);
-      toast(`已記${elsewhere || '下'} ${payload.type === 'income' ? '+' : '−'}${calc.money(payload.amount)}`);
+      // 不是記在本月（或不是畫面上的月份）就寫出日期，記到哪一天一眼看得到。
+      const [y, m, d] = payload.date.split('-');
+      const day = `${y === calc.monthKey().slice(0, 4) ? '' : `${y}/`}${Number(m)}/${Number(d)}`;
+      toast(`已記${target === month && target === calc.monthKey() ? '下' : `到 ${day}`} ${payload.type === 'income' ? '+' : '−'}${calc.money(payload.amount)}`);
     }
     if (elsewhere) reports.refresh();
     resetForm();
@@ -882,6 +976,15 @@ async function switchMonth(target = month, refreshSettings = false) {
   }
 }
 
+/** 自己切月份（‹ ›、年月快選、月表點月份）：切到本月就跟著今天，切到別的月份就留在那裡，記帳頁標出月份。 */
+async function goMonth(target) {
+  const before = followToday;
+  followToday = target === calc.monthKey();
+  const ok = await switchMonth(target);
+  if (!ok) followToday = before;
+  return ok;
+}
+
 /* ---------- 年月快選 ---------- */
 
 let pickerYear = Number(calc.monthKey().slice(0, 4));
@@ -911,8 +1014,8 @@ function bind() {
     tab.addEventListener('click', () => show(tab.dataset.view));
   }
 
-  $('#month-prev').addEventListener('click', () => switchMonth(calc.shiftMonth(month, -1)));
-  $('#month-next').addEventListener('click', () => switchMonth(calc.shiftMonth(month, 1)));
+  $('#month-prev').addEventListener('click', () => goMonth(calc.shiftMonth(month, -1)));
+  $('#month-next').addEventListener('click', () => goMonth(calc.shiftMonth(month, 1)));
   $('#month-label').addEventListener('click', () => togglePicker());
   $('#month-picker').addEventListener('click', (e) => {
     const step = e.target.closest('[data-year-step]');
@@ -921,7 +1024,7 @@ function bind() {
     if (!target) return;
     togglePicker(false);
     $('#month-label').focus();
-    if (target !== month) switchMonth(target);
+    if (target !== month) goMonth(target);
   });
   document.addEventListener('click', (e) => {
     if (!$('#month-picker').hidden && !e.target.closest('#month-picker, #month-label')) togglePicker(false);
@@ -1109,6 +1212,8 @@ function bindSettings() {
 
       if (renameBtn) {
         const from = renameBtn.dataset.renamePerson;
+        // 土銀、郵局是帳戶，公積金是共用皮包，名字寫死在 billing.js，改了整本帳就斷。
+        if (!isMember(from)) throw new Error(`「${from}」是帳戶或公積金，不能改名`);
         const answer = prompt(`把「${from}」改成什麼？`, from);
         const name = answer?.trim();
         if (!name || name === from) return;
@@ -1172,6 +1277,7 @@ function bindSettings() {
 async function unlockAccount(key, fresh) {
   if (unlocking) return;
   unlocking = true;
+  unlockRetry = null;
   loginScreen.render({ busy: true, message: '' });
   try {
     await store.unlock(key);
@@ -1180,11 +1286,21 @@ async function unlockAccount(key, fresh) {
     if (!remembered) toast('這個瀏覽器無法記住登入，下次仍需用專屬連結開啟');
   } catch (err) {
     if (err.code === 'revoked' && !fresh) await Promise.all([LinkKey.forget(), store.clearCache()]);
+    // 連不到網站（沒網路、5xx、429 等）：留著這把金鑰（記住的那把，或剛點、剛貼的連結），網路恢復時不必再點連結。
+    if (err.code === 'offline') unlockRetry = { key, fresh };
     showLock(err.message === '找不到 secret.json' ? '這個網站還沒設定。請在電腦上執行 npm run setup 後重新發布。' : err.message || '無法開啟帳本');
   } finally {
     unlocking = false;
     loginScreen.render({ busy: false });
   }
+}
+
+/** 登入卡因為連不到網站顯示時：網路恢復（online）、回到 App 時用同一把金鑰再開一次，成功就進帳本。 */
+async function retryUnlock() {
+  const retry = unlockRetry;
+  if (!retry || unlocking || !ui.app.hidden) return;
+  await unlockAccount(retry.key, retry.fresh);
+  if (!ui.app.hidden) OpenGuide.afterLogin({ fresh: retry.fresh });
 }
 
 function showLock(message) {
@@ -1235,7 +1351,7 @@ async function boot() {
     // 占比點名稱或分類：到明細搜尋全部時段。
     search: (query, category = '') => { Object.assign(filters, { query, category, by: '' }); show('records'); },
     // 月表點即時記帳的月份：切到那個月的本月分頁。
-    openMonth: async (target) => { if (await switchMonth(target)) show('stats'); },
+    openMonth: async (target) => { if (await goMonth(target)) show('stats'); },
     addMany: (entries, skip) => state.addMany(entries, skip), toast });
   state.onChange(() => {
     reports.updateMonth(state.currentMonth(), state.allItems());

@@ -1,7 +1,7 @@
 // 用 Claude 從一句話、收據照片或「內容」判斷一筆帳：收支、金額、日期、內容與分類。
 // 參考 teacher：瀏覽器直接用官方 SDK 呼叫，API key 來自專屬連結解開的 secret.json，只放記憶體。
-import Anthropic from './vendor/anthropic-sdk.js?v=edbc994ec7bb212a';
-import { childName } from './rules.js?v=edbc994ec7bb212a';
+import Anthropic from './vendor/anthropic-sdk.js?v=916cdbf37ea63d10';
+import { childName } from './rules.js?v=916cdbf37ea63d10';
 
 export const MODEL = 'claude-opus-5-5';
 // 拒答時由伺服器自動改用其他模型重跑同一個請求。
@@ -10,7 +10,8 @@ const FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'defau
 let client = null;
 
 export function setKey(apiKey) {
-  client = apiKey ? new Anthropic({ apiKey, dangerouslyAllowBrowser: true }) : null;
+  // 網路卡住 60 秒就放棄、只重試一次（SDK 預設等 10 分鐘、重試 2 次），說一筆和拍收據不會鎖很久。
+  client = apiKey ? new Anthropic({ apiKey, dangerouslyAllowBrowser: true, timeout: 60_000, maxRetries: 1 }) : null;
 }
 
 export const available = () => !!client;

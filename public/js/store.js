@@ -9,11 +9,11 @@
 // GitHub 沒有推播，「即時」靠輪詢檔案 sha（帶 ETag，沒變時 304）。寫入必須帶目前 sha，
 // 兩台手機同時改同個月會拿到 409，由 mutateFile 重讀重試。
 
-import { readStored, writeStored, removeStored } from './storage.js?v=edbc994ec7bb212a';
-import { validDate, REPEATS } from './calc.js?v=edbc994ec7bb212a';
-import { GROUPS, KINDS } from './billing.js?v=edbc994ec7bb212a';
-import './link-key.js?v=edbc994ec7bb212a';
-import * as monthCache from './month-cache.js?v=edbc994ec7bb212a';
+import { readStored, writeStored, removeStored } from './storage.js?v=916cdbf37ea63d10';
+import { validDate, REPEATS } from './calc.js?v=916cdbf37ea63d10';
+import { GROUPS, KINDS } from './billing.js?v=916cdbf37ea63d10';
+import './link-key.js?v=916cdbf37ea63d10';
+import * as monthCache from './month-cache.js?v=916cdbf37ea63d10';
 
 const GITHUB_API = 'https://api.github.com';
 
@@ -75,9 +75,12 @@ export async function unlock(key) {
     session = { local: true };
     return;
   }
-  const res = await fetch('secret.json', { cache: 'no-store' })
-    .catch(() => { throw failure('offline', '離線', '離線：連不上網站，恢復網路後再開一次'); });
-  if (!res.ok) throw new Error('找不到 secret.json');
+  // 只有 404 是網站還沒設定；連不上、5xx、429 等其他失敗都算連不到，app.js 等網路恢復、回到 App 時自動再試。
+  // 不能反過來把沒見過的狀態碼當成沒設定：那句說明會叫人重跑 setup，所有連結就得重發。
+  const unreachable = () => failure('offline', '離線', '連不到網站，網路恢復後會自動再試');
+  const res = await fetch('secret.json', { cache: 'no-store' }).catch(() => { throw unreachable(); });
+  if (res.status === 404) throw new Error('找不到 secret.json');
+  if (!res.ok) throw unreachable();
   const box = await res.json();
   if (box?.v !== 2 || !Array.isArray(box.slots)) throw new Error('網站尚未改用專屬連結，請在電腦執行 npm run link 後重新發布。');
   const unlocked = JSON.parse(await LinkKey.openAny(key, box.slots, SECRET_CONTEXT));
