@@ -1,7 +1,7 @@
 // 這個月有哪些紀錄。寫入一律走 mutate()，因為兩支手機可能同時改。
 
-import * as store from './store.js?v=916cdbf37ea63d10';
-import { monthKey } from './calc.js?v=916cdbf37ea63d10';
+import * as store from './store.js?v=04dc2f4ef40baa43';
+import { monthKey } from './calc.js?v=04dc2f4ef40baa43';
 
 let month = monthKey();
 let items = [];
@@ -24,17 +24,18 @@ function notify() {
   for (const fn of listeners) fn(items);
 }
 
-/** 切換月份並重新載入。回傳目前紀錄。 */
-export async function load(target = month) {
+/** 切換月份並重新載入。回傳目前紀錄。reading 是呼叫端已經先送出的讀取（開啟時和設定同時讀）。 */
+export async function load(target = month, reading = store.loadMonth(target)) {
   const request = ++loadSequence;
   revision++;
   let data;
   for (;;) {
     const readingRevision = revision;
-    data = await store.loadMonth(target);
+    data = await reading;
     if (request !== loadSequence) return items;
     // 載入期間若有寫入完成，再讀一次，避免用寫入前的快照覆蓋資料。
     if (readingRevision === revision) break;
+    reading = store.loadMonth(target);
   }
   month = target;
   items = data.items;
@@ -102,11 +103,10 @@ export async function add(record) {
   if (target === month) await load(month);
 }
 
-/** 同一個月新增多筆，一次寫入；skip(該月紀錄) 為真時不寫，回傳 false。 */
-export const addMany = (entries, skip = () => false) => {
-  const records = entries.map(stamp);
-  return mutateMonth(entries[0].date.slice(0, 7), (list) => skip(list) ? false : list.push(...records));
-};
+/** 把某月 match 挑中的紀錄換成 entries（空陣列就是拿掉），一次寫入：按兩次、兩支手機都按，也只有一份。 */
+export const replaceMany = (target, match, entries) => mutateMonth(target, (list) => {
+  list.splice(0, list.length, ...list.filter((it) => !match(it)), ...entries.map(stamp));
+});
 
 /** 依 id 移除或更新；找不到回傳 false。 */
 export const remove = (id) => mutate((list) => {

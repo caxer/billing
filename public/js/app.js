@@ -1,20 +1,20 @@
 // 進入點：解鎖、分頁切換、記帳表單、每月導覽、輪詢同步。
 
-import * as store from './store.js?v=916cdbf37ea63d10';
-import * as state from './state.js?v=916cdbf37ea63d10';
-import * as notes from './notes.js?v=916cdbf37ea63d10';
-import * as settings from './settings.js?v=916cdbf37ea63d10';
-import * as calc from './calc.js?v=916cdbf37ea63d10';
-import * as views from './views.js?v=916cdbf37ea63d10';
-import { readStored, writeStored } from './storage.js?v=916cdbf37ea63d10';
-import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson, isSystemRecord } from './billing.js?v=916cdbf37ea63d10';
-import * as reports from './reports.js?v=916cdbf37ea63d10';
-import { initLoginScreen } from './login-screen.js?v=916cdbf37ea63d10';
-import './open-guide.js?v=916cdbf37ea63d10';
-import * as ai from './ai.js?v=916cdbf37ea63d10';
-import { preparePhoto } from './photo.js?v=916cdbf37ea63d10';
-import { asButtons, enhance } from './choices.js?v=916cdbf37ea63d10';
-import { applyAliases, suggestNames } from './rules.js?v=916cdbf37ea63d10';
+import * as store from './store.js?v=04dc2f4ef40baa43';
+import * as state from './state.js?v=04dc2f4ef40baa43';
+import * as notes from './notes.js?v=04dc2f4ef40baa43';
+import * as settings from './settings.js?v=04dc2f4ef40baa43';
+import * as calc from './calc.js?v=04dc2f4ef40baa43';
+import * as views from './views.js?v=04dc2f4ef40baa43';
+import { readStored, writeStored } from './storage.js?v=04dc2f4ef40baa43';
+import { classify, GROUPS, UTILITY_PAYER, isMember, guessCategory, usesPerson, renamePerson, isSystemRecord } from './billing.js?v=04dc2f4ef40baa43';
+import * as reports from './reports.js?v=04dc2f4ef40baa43';
+import { initLoginScreen } from './login-screen.js?v=04dc2f4ef40baa43';
+import './open-guide.js?v=04dc2f4ef40baa43';
+import * as ai from './ai.js?v=04dc2f4ef40baa43';
+import { preparePhoto } from './photo.js?v=04dc2f4ef40baa43';
+import { asButtons, enhance } from './choices.js?v=04dc2f4ef40baa43';
+import { applyAliases, suggestNames } from './rules.js?v=04dc2f4ef40baa43';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -39,6 +39,7 @@ let formDay = calc.todayKey(); // 表單上次重設的日子：開著過夜，�
 let prevItems = [];
 let categoryType = 'expense';
 let editingId = null;
+let opened = null; // 打開編輯時的那筆：存檔只送和它不同的欄位，別支手機同時改的不會被蓋回去
 let pending = null; // 送出失敗的新紀錄（含 id），見 keepPending
 let addType = 'expense';
 let calendarDay = '';
@@ -49,7 +50,7 @@ let dataReady = false;
 let unlocking = false;
 let unlockRetry = null; // 開啟時連不到網站：這次的金鑰 { key, fresh }，網路恢復、回到 App 時再開一次
 let stopWatching = () => {};
-const filters = { query: '', by: '', category: '', sort: 'date', dir: 'desc' };
+const filters = { query: '', by: '', category: '', type: '', sort: 'date', dir: 'desc' };
 
 /* ---------- 部署更新偵測 ---------- */
 
@@ -84,10 +85,12 @@ async function checkVersion() {
 
 /** 回到 App 與開著時每分鐘看一次設定，別支手機或電腦改的分類、記帳人、額度會跟著更新。 */
 async function syncSettings() {
-  if (!dataReady || working || document.visibilityState === 'hidden') return;
+  if (working || ui.app.hidden || document.visibilityState === 'hidden') return;
+  // 開啟時帳本沒讀到（GitHub 連不到）：網路恢復、回到 App、每分鐘再讀一次，不用自己按同步。
+  if (!dataReady) return void switchMonth(month, true);
   // 正在設定頁輸入時不重畫，打到一半的額度才不會被清掉；下次再同步。
   if (view === 'settings' && document.activeElement?.closest('#view-settings')) return;
-  try { if (await settings.refresh()) { refreshFormOptions(); render(); } } catch { /* 斷網下次再試 */ }
+  try { if (await settings.refresh()) { await ensureMe(); refreshFormOptions(); render(); } } catch { /* 斷網下次再試 */ }
 }
 setInterval(syncSettings, 60000);
 
@@ -102,7 +105,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') resumed();
 });
 addEventListener('pageshow', (e) => { if (e.persisted) resumed(); });
-addEventListener('online', () => retryUnlock());
+addEventListener('online', () => { retryUnlock(); syncSettings(); });
 
 /** 還沒決定這支手機是誰時問一次；不問的話所有裝置都會落到名單第一個人。 */
 function askWho() {
@@ -124,6 +127,13 @@ function askWho() {
     box.hidden = false;
     box.querySelector('button')?.focus();
   });
+}
+
+/** 名單裡沒有這支手機的人（第一次用、別支手機改了名）就問一次；設定還沒讀到時不動，記住的人才不會被清掉。 */
+async function ensureMe() {
+  if (!settings.members().length || settings.members().includes(me)) return;
+  me = await askWho();
+  writeStored('spa-me', me);
 }
 
 /* ---------- 狀態列 ---------- */
@@ -297,7 +307,7 @@ function fillCategories(type, selected) {
 const knownItems = () => Object.values({ [calc.shiftMonth(month, -1)]: prevItems, ...reports.allRecords(), [month]: state.allItems() }).flat();
 
 /** 依內容自動選分類（看全部時段同樣內容最近一次的分類）；手動改過或在編輯舊紀錄時不覆蓋。 */
-let categoryTouched = false;
+let categoryTouched = false, typeTouched = false; // typeTouched：自己點過「收入」或「支出」，AI 分類不能改掉
 function guessFromNote() {
   if (categoryTouched || editingId || addType === 'note') return;
   const select = $('#add-category');
@@ -368,8 +378,8 @@ function aiCategory() {
     try {
       const entry = await ai.parseEntry({ text: note, ...aiContext() });
       if (run !== aiCategoryRun || categoryTouched || editingId || $('#add-note').value.trim() !== note) return;
-      if (entry.type !== addType && entry.category) setAddType(entry.type);
-      if (!entry.category || !markAi(entry.category)) $('#add-category-auto').hidden = true;
+      if (entry.type !== addType && entry.category && !typeTouched) setAddType(entry.type);
+      if (entry.type !== addType || !entry.category || !markAi(entry.category)) $('#add-category-auto').hidden = true;
     } catch (err) {
       if (run === aiCategoryRun) { $('#add-category-auto').hidden = true; toast(err.message); }
     } finally {
@@ -460,6 +470,7 @@ function chooseName(name) {
 
 async function runAi(request, label) {
   if (aiBusy || working) { aiStatus(''); toast('正在處理上一筆，稍後再試一次'); return; }
+  if (pending) { aiStatus(''); toast('先把帶回的那筆記下來，或按「不存這筆」'); return; }
   // 說一筆、拍收據一律是新增；正在編輯舊紀錄時先放掉，不然按「更新這筆」會蓋掉那筆。
   if (editingId) resetForm();
   const run = formRun, controller = new AbortController();
@@ -563,10 +574,6 @@ function applyUtilityPayer() {
 
 function refreshFormOptions() {
   const people = settings.people();
-  if (!settings.members().includes(me)) {
-    me = settings.members()[0] || '';
-    writeStored('spa-me', me);
-  }
   const selected = $('#add-by').value;
   fillSelect($('#add-by'), people, editingId || people.includes(selected) ? selected : me);
   fillCategories(addType, editingId ? $('#add-category').value : undefined);
@@ -650,11 +657,12 @@ function fillPending() {
 
 function resetForm() {
   editingId = null;
+  opened = null;
   lockTypes(null);
   sameRecords = [];
   $('#add-same').hidden = true;
   $('#add-same-all').checked = false;
-  categoryTouched = false;
+  categoryTouched = typeTouched = false;
   aiCategoryRun++;
   formRun++;
   aiStatus('');
@@ -695,8 +703,9 @@ function recordPool() {
   if (!filters.query.trim() && !filters.category) { allLoading = null; return { items: state.allItems(), scope: '' }; }
   if (!allLoading) {
     allLoading = reports.loadAll().then((ok) => {
-      if (!ok) allLoading = null;
       if (view === 'records' && (filters.query.trim() || filters.category)) refreshRecordResults();
+      // 沒讀到就等下次打字或回到這頁再讀；先清掉會在重畫時馬上重讀，斷線時一秒上百次。
+      if (!ok) allLoading = null;
     });
   }
   const all = { ...reports.allRecords(), [month]: state.allItems() };
@@ -755,7 +764,8 @@ async function applyToSameName(original, payload) {
     const set = new Set(ids);
     await state.mutateMonth(m, (list) => {
       const hits = list.filter((it) => set.has(it.id));
-      if (!hits.length) return false;
+      // 上次改到一半：已經改好的月份不再寫，按「更新這筆」就從剩下的月份接著改。
+      if (hits.every((it) => Object.entries(changes).every(([key, value]) => it[key] === value))) return false;
       for (const it of hits) Object.assign(it, changes);
       done += hits.length;
     });
@@ -770,6 +780,7 @@ function editRecord(id) {
   if (!item) return;
   leaveForm();
   editingId = id;
+  opened = structuredClone(item);
   setAddType(item.type);
   lockTypes(item.type);
   $('#add-amount').value = String(item.amount);
@@ -841,6 +852,26 @@ async function submitNote(fail) {
   show('calendar');
 }
 
+/** 表單上的這一筆；金額不對時 amount 是 null，由 submitForm 擋下。 */
+function formEntry() {
+  const entry = {
+    type: addType,
+    amount: calc.parseAmount($('#add-amount').value),
+    date: $('#add-date').value,
+    category: $('#add-category').value,
+    // 別名規則：例如 711早餐 → 7-11 早餐、楊博士 → 羊博士。
+    note: applyAliases($('#add-note').value.trim(), settings.all()?.rules?.aliases),
+    by: $('#add-by').value,
+  };
+  if (addType === 'expense') {
+    entry.billingGroup = opened?.category === entry.category && GROUPS.includes(opened.billingGroup)
+      ? opened.billingGroup : classify(entry.category, settings.all()?.billingGroups);
+  }
+  // 沒寫內容就用分類項目當名稱（水電氣／電費 → 電費），整理與統計不會有空白名稱。
+  if (!entry.note) entry.note = entry.category.split('／').pop();
+  return entry;
+}
+
 async function submitForm(event) {
   event.preventDefault();
   if (working) return;
@@ -849,30 +880,19 @@ async function submitForm(event) {
   if (!dataReady) return fail('資料尚未載入，請按右上角同步重試');
   if (addType === 'note') return submitNote(fail);
   // AI 分類還在跑就等它回來再組這一筆（金額不對會被擋下，不必等）。
-  const waiting = calc.parseAmount($('#add-amount').value) ? waitAiCategory() : null;
-  if (waiting) await waiting;
-  const amount = calc.parseAmount($('#add-amount').value);
-  const payload = {
-    type: addType,
-    amount,
-    date: $('#add-date').value,
-    category: $('#add-category').value,
-    // 別名規則：例如 711早餐 → 7-11 早餐、楊博士 → 羊博士。
-    note: applyAliases($('#add-note').value.trim(), settings.all()?.rules?.aliases),
-    by: $('#add-by').value,
-  };
-  if (addType === 'expense') {
-    const original = state.allItems().find((it) => it.id === editingId);
-    payload.billingGroup = original?.category === payload.category && GROUPS.includes(original.billingGroup)
-      ? original.billingGroup : classify(payload.category, settings.all()?.billingGroups);
+  const waiting = calc.parseAmount($('#add-amount').value) ? waitAiCategory() : null, chosen = addType;
+  if (waiting) {
+    void store.setPending(state.stamp(formEntry())); // 等 AI 時 App 被關掉，重開也帶得回來
+    await waiting;
+    // 等的時候 AI 把收支換了，正負號跟著變：不直接存，讓人看過再按一次。
+    if (addType !== chosen) return fail(`AI 判斷這是${addType === 'income' ? '收入' : '支出'}，確認後再按一次「記下來」`);
   }
+  const payload = formEntry();
 
   if (!payload.amount) return fail('請輸入大於 0 的整數金額（可含千分位逗號）');
   if (!calc.validDate(payload.date)) return fail('請選有效日期');
   if (!payload.category) return fail('請選分類');
   if (!payload.by) return fail('請選記帳的人');
-  // 沒寫內容就用分類項目當名稱（水電氣／電費 → 電費），整理與統計不會有空白名稱。
-  if (!payload.note) payload.note = payload.category.split('／').pop();
 
   // 日期不在目前顯示的月份時，紀錄存進日期所在的月份（編輯則搬過去）。
   const target = payload.date.slice(0, 7);
@@ -883,14 +903,15 @@ async function submitForm(event) {
   $('#add-submit').textContent = '儲存中…';
   try {
     if (editingId) {
-      const original = structuredClone(state.allItems().find((it) => it.id === editingId));
-      if (!await state.update(editingId, payload)) throw new Error('這筆紀錄已被刪除，請重新整理後確認');
-      const together = $('#add-same-all').checked && sameRecords.length ? await applyToSameName(original, payload) : 0;
+      const patch = Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== (opened[key] ?? '')));
+      if (Object.keys(patch).length && !await state.update(editingId, patch)) throw new Error('這筆紀錄已被刪除，請重新整理後確認');
+      const together = $('#add-same-all').checked && sameRecords.length ? await applyToSameName(opened, payload) : 0;
       toast(`${elsewhere ? `已移${elsewhere}` : '已更新'}${together ? `，同名的 ${together} 筆一起改` : ''}`);
     } else {
       // 原樣再送一次就用同一個 id：上次其實存成功（只是沒收到回應）也不會多一筆。
       const same = pending && JSON.stringify({ ...payload, id: pending.id, createdAt: pending.createdAt }) === JSON.stringify(pending);
       const record = same ? pending : state.stamp(payload);
+      await store.setPending(record); // 先留底再送：存到一半 App 被關掉，重開也帶得回來
       try { await state.add(record); } catch (err) { keepPending(record); throw err; }
       keepPending(null);
       // 不是記在本月（或不是畫面上的月份）就寫出日期，記到哪一天一眼看得到。
@@ -898,7 +919,11 @@ async function submitForm(event) {
       const day = `${y === calc.monthKey().slice(0, 4) ? '' : `${y}/`}${Number(m)}/${Number(d)}`;
       toast(`已記${target === month && target === calc.monthKey() ? '下' : `到 ${day}`} ${payload.type === 'income' ? '+' : '−'}${calc.money(payload.amount)}`);
     }
-    if (elsewhere) reports.refresh();
+    if (elsewhere) {
+      reports.refresh();
+      // 記到上個月時「較上月」跟著變。
+      prevItems = await loadMonthQuietly(calc.shiftMonth(month, -1));
+    }
     resetForm();
     afterWrite();
   } catch (err) {
@@ -948,20 +973,29 @@ function watchMonth() {
   }, state.currentSha);
 }
 
+/** 讀設定（withSettings）、某月與上月，三個一起送出，不必讀完一個才讀下一個；都讀到才換畫面上的月份。 */
+async function loadLedger(target, withSettings) {
+  const reading = store.loadMonth(target), before = loadMonthQuietly(calc.shiftMonth(target, -1));
+  reading.catch(() => {}); // 設定先失敗時，這個錯誤不會再有人接
+  if (withSettings) await settings.load();
+  await ensureMe();
+  await state.load(target, reading);
+  month = target;
+  prevItems = await before;
+}
+
 async function switchMonth(target = month, refreshSettings = false) {
   if (working) return false;
   setWorking(true);
   setSync('busy', '載入中');
   try {
-    if (refreshSettings || !settings.all()) await settings.load();
+    const changed = target !== month, first = !dataReady;
+    await loadLedger(target, refreshSettings || !settings.all());
     if (refreshSettings) syncNotes();
-    const changed = target !== month;
-    await state.load(target);
-    month = target;
-    prevItems = await loadMonthQuietly(calc.shiftMonth(month, -1));
     dataReady = true;
     if (changed) resetForm();
     refreshFormOptions();
+    if (first) guessFromNote(); // 帳本讀到前先打的內容，這時才判斷得出分類
     watchMonth();
     const synced = view === 'billing' ? await reports.refresh() : true;
     setSync(synced ? 'ok' : 'error', synced ? '已同步' : '同步失敗');
@@ -1054,7 +1088,7 @@ function bind() {
 
   for (const btn of document.querySelectorAll('.seg-btn[data-type]')) {
     if (btn.hasAttribute('data-cat-switch')) continue;
-    btn.addEventListener('click', () => setAddType(btn.dataset.type));
+    btn.addEventListener('click', () => { setAddType(btn.dataset.type); typeTouched = true; });
   }
 
   for (const chip of document.querySelectorAll('.chip[data-day]')) {
@@ -1150,7 +1184,7 @@ function bind() {
   });
 
   $('#view-records').addEventListener('click', (e) => {
-    if (e.target.closest('#record-clear-category')) { filters.category = ''; return render(); }
+    if (e.target.closest('#record-clear-category')) { filters.category = filters.type = ''; return render(); }
     const sort = e.target.closest('[data-sort]');
     if (sort) {
       // 再按一次目前的排序就反轉方向。
@@ -1200,14 +1234,16 @@ function bindSettings() {
     try {
       if (budgetBtn) {
         const person = budgetBtn.dataset.budgetPerson;
-        const value = Number($(`#set-budget-${budgetBtn.dataset.budgetIndex}`).value || 0);
-        if (!Number.isSafeInteger(value) || value < 0) throw new Error('請輸入 0 或正整數');
+        const text = $(`#set-budget-${budgetBtn.dataset.budgetIndex}`).value.trim(), blank = !text, value = /^0+$/.test(text) ? 0 : calc.parseAmount(text);
+        if (!blank && value === null) throw new Error('請輸入 0 或正整數');
         await settings.save((s) => {
           s.budgets = s.budgets || {};
           s.budgets[person] = s.budgets[person] || {};
-          s.budgets[person][budgetBtn.dataset.budgetPeriod || targetMonth] = value;
+          // 空白是沿用預設，要取消上限才填 0。
+          if (blank) delete s.budgets[person][budgetBtn.dataset.budgetPeriod || targetMonth];
+          else s.budgets[person][budgetBtn.dataset.budgetPeriod || targetMonth] = value;
         });
-        toast(`${person}的額度已更新`);
+        toast(blank ? `${person}沿用預設額度` : `${person}的額度已更新`);
       }
 
       if (renameBtn) {
@@ -1315,16 +1351,9 @@ async function start() {
 
   setSync('busy', '載入中');
   try {
-    await settings.load();
     ai.setKey(await store.aiKey());
     renderAiTools();
-    // 沒選過、或選的人已經不在名單裡，就先問一次再往下走。
-    if (!settings.members().includes(me)) {
-      me = await askWho();
-      writeStored('spa-me', me);
-    }
-    await state.load(month);
-    prevItems = await loadMonthQuietly(calc.shiftMonth(month, -1));
+    await loadLedger(month, true);
     dataReady = true;
     watchMonth();
     syncNotes();
@@ -1338,6 +1367,8 @@ async function start() {
 
   ui.app.hidden = false;
   pending = await store.pending();
+  // 存成功、還沒清掉留底就被關掉：那筆已經在帳上，不帶回。
+  if (pending && state.allItems().some((it) => it.id === pending.id)) keepPending(null);
   resetForm();
   show('add');
   if (pending) toast('上次沒存成功的那筆已帶回');
@@ -1349,10 +1380,10 @@ async function boot() {
   bindSettings();
   reports.init($('#view-billing'), { settings: () => settings.all(), sync: (next, label) => setSync(next, label, 'billing'),
     // 占比點名稱或分類：到明細搜尋全部時段。
-    search: (query, category = '') => { Object.assign(filters, { query, category, by: '' }); show('records'); },
+    search: (query, category = '') => { Object.assign(filters, { query, category, type: category && 'expense', by: '' }); show('records'); },
     // 月表點即時記帳的月份：切到那個月的本月分頁。
     openMonth: async (target) => { if (await goMonth(target)) show('stats'); },
-    addMany: (entries, skip) => state.addMany(entries, skip), toast });
+    replaceMany: state.replaceMany, toast });
   state.onChange(() => {
     reports.updateMonth(state.currentMonth(), state.allItems());
     if (!working) render();

@@ -1,9 +1,9 @@
-import * as store from './store.js?v=916cdbf37ea63d10';
-import * as billing from './billing.js?v=916cdbf37ea63d10';
-import { monthKey, todayKey, money, isAdjustment } from './calc.js?v=916cdbf37ea63d10';
-import { ReportCharts } from './report-charts.js?v=916cdbf37ea63d10';
-import { esc } from './html.js?v=916cdbf37ea63d10';
-import { expenseTile, offsetCat } from './views.js?v=916cdbf37ea63d10';
+import * as store from './store.js?v=04dc2f4ef40baa43';
+import * as billing from './billing.js?v=04dc2f4ef40baa43';
+import { monthKey, todayKey, money, isAdjustment } from './calc.js?v=04dc2f4ef40baa43';
+import { ReportCharts } from './report-charts.js?v=04dc2f4ef40baa43';
+import { esc } from './html.js?v=04dc2f4ef40baa43';
+import { expenseTile, offsetCat } from './views.js?v=04dc2f4ef40baa43';
 const amount = (n) => n === null || n === undefined ? '—' : money(n);
 let root, context, year = monthKey().slice(0, 4), mode = 'year', shareScope = 'year', shareTop = 'amount', sharePick = '食';
 let changedData = false, shownError = '';
@@ -216,7 +216,9 @@ function summaryTiles(totals, label, previous, title = '') {
   return `<div class="tiles billing-tiles billing-summary">${expenseTile('家庭總支出', amount(totals.total), { text: `${label}${previous && pct !== null ? `\n較去年同期${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : ''}`, title }, totals, amount)}</div>`;
 }
 
-const signed = (n) => `${n > 0 ? '+' : '−'}${money(Math.abs(n))}`;
+const signed = (n) => n ? `${n > 0 ? '+' : '−'}${money(Math.abs(n))}` : '0';
+/** 記下的金額和照目前的帳算出的不同時，在旁邊標「差」。 */
+const gapNote = (gap, should) => gap ? `<small class="is-expense" title="照目前的帳應為 ${should}">差 ${signed(gap)}</small>` : '';
 /** 結餘調整：第一個月是期初結餘，之後是調整的金額。 */
 const adjustBadge = (m) => m.adjust ? `<small${m.diff ? ' class="is-expense"' : ''} title="${esc(m.adjust.note || '結餘調整')}">${m.diff ? '差' : '期初'} ${signed(m.adjust.amount)}</small>` : '';
 
@@ -247,7 +249,7 @@ function monthEntries(month) {
     entryCache.set(month, billing.ledgerEntries(records[month] || [], context.settings()?.billingGroups)
       .filter((e) => e.group !== '收入')
       .map(({ it, group, amount }) => ({ date: it.date, by: it.by, note: it.note, group, amount,
-        item: it.category.startsWith(`${group}／`) ? it.category.slice(group.length + 1) : it.category })));
+        item: it.type === 'income' ? billing.FUND_OFFSET : it.category.startsWith(`${group}／`) ? it.category.slice(group.length + 1) : it.category })));
   }
   return entryCache.get(month);
 }
@@ -290,11 +292,13 @@ const reconciledHint = (payer) => {
   return date ? `<span class="setting-hint" title="存摺／網銀明細核對到這天，之後的交易還沒對帳">已對帳至 ${esc(String(date).replaceAll('-', '/'))}</span>` : '';
 };
 
-/** 今年或去年的年末均攤還沒記、而且已到那年 12 月時，可以記下兩筆。 */
-const settleOpen = (s) => s && !s.recorded && s.total < 0 && monthKey() >= `${s.year}-12` && Number(s.year) >= Number(monthKey().slice(0, 4)) - 1;
+/** 今年或去年的年末均攤，到了那年 12 月：超支還沒記就可以記下；記過之後帳又改了，可以更新（沒有超支了就拿掉）。 */
+const settleOpen = (s) => s && monthKey() >= `${s.year}-12` && Number(s.year) >= Number(monthKey().slice(0, 4)) - 1
+  && (s.recorded ? s.shares.some((sh) => sh.settled !== (sh.pay || 0)) : s.total < 0);
 
-/** 上一年的結餘還沒記下、而且已到這年 1 月時，可以記成 1/1 的結餘轉入（公婆名下的結餘調整）。 */
-const carryOpen = (s) => s && !s.carried && s.shares.some((sh) => sh.derived) && monthKey() >= `${s.year}-01`;
+/** 上一年的結餘，到了這年 1 月：還沒記就可以記成 1/1 的結餘轉入（公婆名下的結餘調整）；今年記過、之後帳又改了，可以更新。 */
+const carryOpen = (s) => s && monthKey() >= `${s.year}-01`
+  && (s.carried ? s.year === monthKey().slice(0, 4) && s.shares.some((sh) => sh.carry !== sh.derived) : s.shares.some((sh) => sh.derived));
 
 /**
  * 公積金年末結算（一張表）：每月分幾行，固定（每月額度）－支出（自己付的）＝赤盈（原表的每月赤盈），
@@ -303,13 +307,13 @@ const carryOpen = (s) => s && !s.carried && s.shares.some((sh) => sh.derived) &&
  * 有結餘各自轉入下一年。年末均攤本身不算額外，列在均攤那列。
  */
 function settlementTable(s, months) {
-  const signedCell = (n) => `<span class="${n < 0 ? 'is-expense' : n > 0 ? 'is-income' : ''}">${n ? signed(n) : '0'}</span>`;
+  const signedCell = (n) => `<span class="${n < 0 ? 'is-expense' : n > 0 ? 'is-income' : ''}">${signed(n)}</span>`;
   const isSettle = (e) => e.settlement;
   const sums = s.shares.map(() => ({ quota: 0, spend: 0, extra: 0, extras: [] }));
   // 額外點開看明細：還沒記下的結轉是算出來的，明細查不到。
-  const extraCell = (id, title, amount, lines, derived) => amount
-    ? `<td><button type="button" class="extra-link" popovertarget="${id}" title="看明細">${signedCell(amount)}</button><div id="${id}" class="extra-pop" popover><strong>${esc(title)} ${signed(amount)}</strong>${lines.map(([what, n]) => `<span${n === null ? ' class="is-expense"' : ''}><span>${esc(what)}</span><span>${n === null ? '' : signed(n)}</span></span>`).join('')}${derived ? '<small>還沒記下的結轉是算出來的，明細查不到；按下面「記下結餘轉入」</small>' : ''}</div></td>`
-    : '<td></td>';
+  const extraCell = (id, title, amount, lines, derived, gap = '') => amount
+    ? `<td><button type="button" class="extra-link" popovertarget="${id}" title="看明細">${signedCell(amount)}</button><div id="${id}" class="extra-pop" popover><strong>${esc(title)} ${signed(amount)}</strong>${lines.map(([what, n]) => `<span${n === null ? ' class="is-expense"' : ''}><span>${esc(what)}</span><span>${n === null ? '' : signed(n)}</span></span>`).join('')}${derived ? '<small>還沒記下的結轉是算出來的，明細查不到；按下面「記下結餘轉入」</small>' : ''}</div>${gap}</td>`
+    : `<td>${gap}</td>`;
   const line = (head, label, cells, cls = '', tip = '') => `<tr${cls ? ` class="${cls}"` : ''}>${head}<th scope="row"${tip ? ` title="${tip}"` : ''}>${label}</th>${cells.join('')}</tr>`;
   const rows = months.map((m, k) => {
     const parts = m.shares.map((sh, i) => {
@@ -322,23 +326,22 @@ function settlementTable(s, months) {
       const extra = extras.reduce((t, e) => t + e.amount, 0);
       sums[i].quota += quota; sums[i].spend += sh.spend; sums[i].extra += extra;
       if (extra) sums[i].extras.push({ month: m.month, amount: extra, derived: extras.some((e) => e.derived) });
-      return { quota, spend: sh.spend, extra, extras };
+      return { quota, spend: sh.spend, extra, extras, gap: k === 0 && s.carried ? gapNote(c.carry - c.derived, signed(c.derived)) : '' };
     });
-    const hasExtra = parts.some((x) => x.extra);
+    const hasExtra = parts.some((x) => x.extra || x.gap);
     const head = `<th scope="rowgroup" rowspan="${hasExtra ? 4 : 3}">${Number(m.month.slice(5))} 月</th>`;
     return [
       line(head, '固定', parts.map((x) => `<td>${money(x.quota)}</td>`), 'settle-sub'),
       line('', '支出', parts.map((x) => `<td>${money(x.spend)}</td>`), 'settle-sub'),
       line('', '赤盈', parts.map((x) => `<td>${signedCell(x.quota - x.spend)}</td>`), hasExtra ? 'settle-sub' : '', '固定－支出'),
       hasExtra ? line('', '額外', parts.map((x, i) => extraCell(`extra-${m.month}-${i}`, `${Number(m.month.slice(5))} 月${s.shares[i].name} 額外`, x.extra,
-        x.extras.map((e) => [[e.date && day(e.date), e.note].filter(Boolean).join(' '), e.hint ? null : e.amount]), x.extras.some((e) => e.derived)))) : '',
+        x.extras.map((e) => [[e.date && day(e.date), e.note].filter(Boolean).join(' '), e.hint ? null : e.amount]), x.extras.some((e) => e.derived), x.gap))) : '',
     ].join('');
   }).join('');
   const yearEnd = (sh) => signedCell(sh.balance);
   const settleCell = (sh) => {
     if (!s.recorded) return `<span title="${esc(sh.note)}">${money(sh.pay)}</span>`;
-    const diff = sh.settled - sh.pay;
-    return `<span title="${esc(`已記 ${money(sh.settled)}\n${sh.note}`)}">${money(sh.settled)}</span>${diff ? `<small class="is-expense" title="照目前的帳應為 ${money(sh.pay)}">差 ${signed(diff)}</small>` : ''}`;
+    return `<span title="${esc(`已記 ${money(sh.settled)}\n${sh.note}`)}">${money(sh.settled)}</span>${gapNote(sh.settled - sh.pay, money(sh.pay))}`;
   };
   const both = (pick) => s.shares.map((sh, i) => `<td>${pick(sh, i)}</td>`);
   const [a, b] = s.shares, gap = s.total < 0 ? a.pay + a.balance : 0;
@@ -361,42 +364,44 @@ function settlementTable(s, months) {
       ${s.total < 0 ? line('', '均攤', both(settleCell), '', '合計超支兩人各付一半') : line('', `轉入 ${Number(year) + 1}`, both((sh, i) => signedCell(s.next[i])))}
     </tbody></table></div>
     <p class="setting-hint settle-balance">${totalLine}</p>
-    ${carryOpen(s) ? `<button type="button" class="btn-quiet" data-carry title="${esc(s.shares.map((sh) => `${sh.member} ${signed(sh.derived)}`).join('\n'))}">記下結餘轉入</button>` : ''}
-    ${settleOpen(s) ? `<button type="button" class="btn-quiet" data-settle title="${esc(s.shares.map((sh) => `${sh.member}：${sh.note}`).join('\n'))}">記下年末均攤</button>` : ''}
+    ${carryOpen(s) ? `<button type="button" class="btn-quiet" data-carry title="${esc(s.shares.map((sh) => `${sh.member} ${signed(sh.derived)}`).join('\n'))}">${s.carried ? '更新' : '記下'}結餘轉入</button>` : ''}
+    ${settleOpen(s) ? `<button type="button" class="btn-quiet" data-settle title="${s.total < 0 ? esc(s.shares.map((sh) => `${sh.member}：${sh.note}`).join('\n')) : '合計沒有超支了，拿掉記過的均攤'}">${s.recorded ? '更新' : '記下'}年末均攤</button>` : ''}
   </div>`;
+}
+
+const isCarry = (s) => (it) => isAdjustment(it) && s.shares.some((sh) => sh.member === it.by);
+
+/** 寫入（換掉 [月份, 哪些紀錄, 新紀錄]，依序）完重讀年度資料；失敗就說原因，按鈕還在，可以再按一次。 */
+async function record(button, changes, done) {
+  button.disabled = true;
+  try {
+    for (const change of changes) await context.replaceMany(...change);
+    context.toast?.(done);
+  } catch (err) {
+    context.toast?.(err.message || '寫入失敗');
+  }
+  await refresh();
 }
 
 /** 把上一年的結餘記成 1/1 公婆名下的結餘調整（赤字記成支出），明細查得到、可以改。 */
 async function recordCarry(button) {
   const s = billing.fundSettlement({ ledger: fundLedger(), fund: fundConfig(), year });
-  if (!carryOpen(s) || !confirm(`在 ${year}/1/1 記下 ${Number(year) - 1} 年結餘轉入：${s.shares.map((sh) => `${sh.member} ${signed(sh.derived)}`).join('、')}？`)) return;
-  button.disabled = true;
-  const members = s.shares.map((sh) => sh.member);
-  const entries = s.shares.filter((sh) => sh.derived).map((sh) => ({ type: sh.derived > 0 ? 'income' : 'expense', kind: 'adjustment', date: `${year}-01-01`,
-    amount: Math.abs(sh.derived), category: '結餘調整', by: sh.member, note: `${Number(year) - 1} 年結餘轉入` }));
-  try {
-    // 另一支手機已經記過就不重複寫。
-    const done = await context.addMany(entries, (list) => list.some((it) => isAdjustment(it) && members.includes(it.by)));
-    context.toast?.(done === false ? '這一年已經記過結餘轉入' : '已記下結餘轉入');
-  } catch (err) {
-    context.toast?.(err.message || '寫入失敗');
-  }
-  await refresh();
+  const what = s?.shares.map((sh) => `${sh.member} ${signed(sh.derived)}`).join('、');
+  if (!carryOpen(s) || !confirm(s.carried ? `把 ${year}/1/1 的結餘轉入改成：${what}？` : `在 ${year}/1/1 記下 ${Number(year) - 1} 年結餘轉入：${what}？`)) return;
+  await record(button, [[`${year}-01`, isCarry(s), s.shares.filter((sh) => sh.derived).map((sh) => ({ type: sh.derived > 0 ? 'income' : 'expense', kind: 'adjustment', date: `${year}-01-01`,
+    amount: Math.abs(sh.derived), category: '結餘調整', by: sh.member, note: `${Number(year) - 1} 年結餘轉入` }))]], `已${s.carried ? '更新' : '記下'}結餘轉入`);
 }
 
+/** 記下或更新 12/31 的年末均攤。均攤後下一年從 0 開始：先前把赤字記成 1/1 結餘轉入的話一起拿掉，才不會算兩次。 */
 async function recordSettlement(button) {
   const s = billing.fundSettlement({ ledger: fundLedger(), fund: fundConfig(), year });
-  if (!settleOpen(s) || !confirm(`在 ${year}/12/31 記下年末均攤：${s.shares.map((sh) => `${sh.member} ${money(sh.pay)}`).join('、')}？`)) return;
-  button.disabled = true;
-  const entries = s.shares.map((sh) => ({ type: 'income', kind: 'settlement', date: `${year}-12-31`, amount: sh.pay, category: '其他', by: sh.member, note: sh.note }));
-  try {
-    // 另一支手機已經記過就不重複寫。
-    const done = await context.addMany(entries, (list) => list.some(billing.isSettlement));
-    context.toast?.(done === false ? '這一年已經記過年末均攤' : '已記下年末均攤');
-  } catch (err) {
-    context.toast?.(err.message || '寫入失敗');
-  }
-  await refresh();
+  if (!settleOpen(s)) return;
+  const pays = s.total < 0, next = Number(year) + 1, carried = pays && (records[`${next}-01`] || []).some(isCarry(s));
+  const what = s.shares.map((sh) => `${sh.member} ${money(sh.pay || 0)}`).join('、');
+  if (!confirm(`${!pays ? `${year} 年合計沒有超支了，拿掉記過的年末均攤？` : s.recorded ? `把 ${year}/12/31 的年末均攤改成：${what}？` : `在 ${year}/12/31 記下年末均攤：${what}？`}${carried ? `\n${next}/1/1 的結餘轉入會一起拿掉。` : ''}`)) return;
+  const entries = pays ? s.shares.map((sh) => ({ type: 'income', kind: 'settlement', date: `${year}-12-31`, amount: sh.pay, category: '其他', by: sh.member, note: sh.note })) : [];
+  await record(button, [[`${year}-12`, (it) => billing.isSettlement(it) && s.shares.some((sh) => sh.member === it.by), entries], ...(carried ? [[`${next}-01`, isCarry(s), []]] : [])],
+    `已${s.recorded ? '更新' : '記下'}年末均攤`);
 }
 
 /** 公積金帳：公婆額度與額外收入，支付房、女兒、兒子與日常；餘額跨年連續。 */

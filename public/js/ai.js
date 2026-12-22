@@ -1,7 +1,7 @@
 // 用 Claude 從一句話、收據照片或「內容」判斷一筆帳：收支、金額、日期、內容與分類。
 // 參考 teacher：瀏覽器直接用官方 SDK 呼叫，API key 來自專屬連結解開的 secret.json，只放記憶體。
-import Anthropic from './vendor/anthropic-sdk.js?v=916cdbf37ea63d10';
-import { childName } from './rules.js?v=916cdbf37ea63d10';
+import Anthropic from './vendor/anthropic-sdk.js?v=04dc2f4ef40baa43';
+import { childName } from './rules.js?v=04dc2f4ef40baa43';
 
 export const MODEL = 'claude-opus-5-5';
 // 拒答時由伺服器自動改用其他模型重跑同一個請求。
@@ -55,6 +55,9 @@ const fail = (message) => new Error(message);
 function apiFailure(e) {
   if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return fail('Claude API key 已經失效，請在電腦重新執行 npm run setup:ai 並發布。');
   if (e instanceof Anthropic.NotFoundError) return fail(`這個 API key 不能使用 ${MODEL}。`);
+  // 每月花費上限：使用等級的上限是 429 加這個 error_code，自己在 Console 設的是 400、訊息固定這樣開頭（API 文件 rate-limits）
+  const detail = e?.error?.error;
+  if (detail?.details?.error_code === 'enforced_spend_limit_reached' || /^You have reached your specified (workspace )?API usage limits/.test(detail?.message)) return fail('這個月的 Claude 花費到上限了：到 Claude Console 調高，或等下個月 1 日。');
   if (e instanceof Anthropic.RateLimitError) return fail('Claude 的用量暫時滿了，請過一會兒再試。');
   if (e instanceof Anthropic.BadRequestError) return fail(`Claude 不接受這次的請求：${e.error?.error?.message || e.message}`);
   if (e instanceof Anthropic.APIConnectionError) return fail('連不到 Claude，請確認網路後再試一次。');
@@ -63,6 +66,8 @@ function apiFailure(e) {
     if (e.status === 529 || e.status >= 500) return fail('Claude 現在很忙，請過一會兒再試。');
     return fail(`Claude 回應錯誤（${e.status}），請再試一次。`);
   }
+  // 回應收到一半斷線：瀏覽器丟的是英文的 TypeError（Load failed、network error）
+  if (e instanceof TypeError) return fail('和 Claude 的連線斷了，請再試一次。');
   return e;
 }
 

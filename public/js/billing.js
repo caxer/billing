@@ -1,6 +1,6 @@
 // 月結的純計算與分類對應，全部由交易算出。
-import { shiftMonth, isAdjustment, byCategory } from './calc.js?v=916cdbf37ea63d10';
-import { ruleCategory, childName, escapeRegExp } from './rules.js?v=916cdbf37ea63d10';
+import { shiftMonth, isAdjustment, byCategory } from './calc.js?v=04dc2f4ef40baa43';
+import { ruleCategory, childName, escapeRegExp } from './rules.js?v=04dc2f4ef40baa43';
 export const GROUPS = ['日常', '房', '女兒', '兒子', '水電氣'];
 /** 日常的分類（食衣住行育樂），固定順序。 */
 export const DAILY_ORDER = ['食', '衣', '住', '行', '育', '樂', '醫', '其他'];
@@ -186,8 +186,9 @@ export function transactionSummary(items, mappings = {}) {
       continue;
     }
     if (it.type === 'income') result.fundIncome += it.amount;
+    const item = it.type === 'income' ? FUND_OFFSET : it.category;
     result[keys[group]] += amount;
-    add(details, JSON.stringify([group, it.category]), group, it.category, amount);
+    add(details, JSON.stringify([group, item]), group, item, amount);
   }
   result.monthlyTotal = result.daily + result.house + result.daughter + result.son;
   result.total = result.monthlyTotal + result.utilities;

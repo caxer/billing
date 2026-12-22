@@ -45,8 +45,9 @@ export function filterItems(items, { query = '', type = '', by = '', category = 
     if (type && it.type !== type) return false;
     if (by && it.by !== by) return false;
     if (category && it.category !== category) return false;
-    const text = [it.note, it.category, it.by, it.date, it.amount].join(' ').toLocaleLowerCase();
-    return words.every((word) => text.includes(word));
+    const text = [it.note, it.category, it.by, it.amount].join(' ').toLocaleLowerCase();
+    // 日期只認開頭（2026-07）或月日（07-11），搜尋 7-11 才不會找出 7 月 11 日的每一筆。
+    return words.every((word) => text.includes(word) || it.date.startsWith(word) || it.date.endsWith(`-${word}`));
   });
 }
 

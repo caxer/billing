@@ -23,6 +23,7 @@
   --person-2: #7c3aed;
   --person-3: #b45309;
   --person-4: #be185d;
+  --person-5: #4d7c0f;
 }
 
 * { box-sizing: border-box; }
@@ -345,9 +346,9 @@ main { flex: 1; padding: 14px 16px calc(76px + var(--safe-b)); }
 .filter-chip .text-button { min-height: 28px; padding: 2px 8px; }
 .cat-link { cursor: pointer; border-radius: 8px; }
 .cat-link:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.auto-badge { margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; }
+.auto-badge { display: inline-block; white-space: nowrap; margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; }
 
-input[type="text"], input[type="search"], input[type="date"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="date"], select, textarea {
   width: 100%;
   min-width: 0;
   min-height: var(--tap);

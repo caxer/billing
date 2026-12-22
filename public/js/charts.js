@@ -1,6 +1,6 @@
 // 原生 SVG 圖表，不依賴外部 CDN。未知月份使用 null，折線在缺口斷開。
-import { money, seriesStats } from './calc.js?v=916cdbf37ea63d10';
-import { esc } from './html.js?v=916cdbf37ea63d10';
+import { money, seriesStats } from './calc.js?v=04dc2f4ef40baa43';
+import { esc } from './html.js?v=04dc2f4ef40baa43';
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
 function path(values, x, y) {
@@ -17,7 +17,7 @@ const textWidth = (text) => [...text].reduce((w, ch) => w + (ch.charCodeAt(0) > 
 
 function bounds(values) {
   const known = values.filter(finite);
-  return { upper: Math.max(1, ...known) * 1.15, lower: Math.min(0, ...known) * 1.15 };
+  return { upper: Math.max(4, ...known) * 1.15, lower: Math.min(0, ...known) * 1.15 };
 }
 
 /** 圖至少撐滿卡片寬（fit），每點至少 16px，手機一屏放得下 12 個月；左右留白依軸上最長的金額。 */

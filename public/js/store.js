@@ -9,11 +9,11 @@
 // GitHub 沒有推播，「即時」靠輪詢檔案 sha（帶 ETag，沒變時 304）。寫入必須帶目前 sha，
 // 兩台手機同時改同個月會拿到 409，由 mutateFile 重讀重試。
 
-import { readStored, writeStored, removeStored } from './storage.js?v=916cdbf37ea63d10';
-import { validDate, REPEATS } from './calc.js?v=916cdbf37ea63d10';
-import { GROUPS, KINDS } from './billing.js?v=916cdbf37ea63d10';
-import './link-key.js?v=916cdbf37ea63d10';
-import * as monthCache from './month-cache.js?v=916cdbf37ea63d10';
+import { readStored, writeStored, removeStored } from './storage.js?v=04dc2f4ef40baa43';
+import { validDate, REPEATS } from './calc.js?v=04dc2f4ef40baa43';
+import { GROUPS, KINDS } from './billing.js?v=04dc2f4ef40baa43';
+import './link-key.js?v=04dc2f4ef40baa43';
+import * as monthCache from './month-cache.js?v=04dc2f4ef40baa43';
 
 const GITHUB_API = 'https://api.github.com';
 
@@ -38,12 +38,14 @@ function failure(code, label, message) {
 /** 帶 token 呼叫 GitHub；連不上、401、403、429 轉成上面三種失敗，其他狀態交給呼叫端。 */
 async function github(url, init = {}) {
   let res;
+  // 20 秒沒回應就當連不上：不逾時的話表單會一直鎖在「儲存中…」。
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 20_000);
   try {
-    res = await fetch(url, { cache: 'no-store', ...init,
+    res = await fetch(url, { cache: 'no-store', signal: abort.signal, ...init,
       headers: { Authorization: `Bearer ${session.token}`, Accept: 'application/vnd.github+json', ...init.headers } });
   } catch {
     throw failure('offline', '離線', '離線：連不上 GitHub，恢復網路後再試');
-  }
+  } finally { clearTimeout(timer); }
   if (res.status === 401) throw failure('token', 'token 失效', 'GitHub token 已失效：請在電腦換新 token 後重新發布');
   if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after')))) {
     const wait = Number(res.headers.get('retry-after')) * 1000 || Number(res.headers.get('x-ratelimit-reset')) * 1000 - Date.now();

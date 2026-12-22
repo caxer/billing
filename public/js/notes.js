@@ -1,6 +1,6 @@
 // 記事（換濾心之類）：不記金額與分類，全部放在 notes.json。寫入一律走 mutate()，兩支手機可能同時改。
 
-import * as store from './store.js?v=916cdbf37ea63d10';
+import * as store from './store.js?v=04dc2f4ef40baa43';
 
 let items = [];
 const listeners = new Set();

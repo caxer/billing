@@ -1,10 +1,10 @@
 // 看板、統計與設定的畫面組裝。全部輸出 HTML 字串，事件在 app.js 綁。
 
-import * as calc from './calc.js?v=916cdbf37ea63d10';
-import { budgetFor, all as allSettings } from './settings.js?v=916cdbf37ea63d10';
-import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES, percentChange, throughDay } from './billing.js?v=916cdbf37ea63d10';
-import { esc } from './html.js?v=916cdbf37ea63d10';
-import { holidayName } from './holidays.js?v=916cdbf37ea63d10';
+import * as calc from './calc.js?v=04dc2f4ef40baa43';
+import { budgetFor, all as allSettings } from './settings.js?v=04dc2f4ef40baa43';
+import { transactionSummary, categoryShare, memberSpend, UTILITY_PAYER, isMember, utilityBudget, DAILY_ORDER, BILLING_CATEGORIES, percentChange, throughDay } from './billing.js?v=04dc2f4ef40baa43';
+import { esc } from './html.js?v=04dc2f4ef40baa43';
+import { holidayName } from './holidays.js?v=04dc2f4ef40baa43';
 
 /** 較上月：period 寫比的是上月哪幾天，放 tooltip。 */
 const changeSub = (cur, prev, period) => {
@@ -16,7 +16,7 @@ const changeSub = (cur, prev, period) => {
 const subLine = (sub, tag) => sub ? `<${tag} class="tile-sub ${sub.cls || ''}"${sub.title ? ` title="${esc(sub.title)}"` : ''}>${esc(sub.text)}</${tag}>` : '';
 
 /** 人的配色依設定順序循環，讓額度條與堆疊圖用同一組顏色。 */
-const personColor = (index) => `var(--person-${(index % 4) + 1})`;
+const personColor = (index) => `var(--person-${(index % 5) + 1})`;
 
 const personLabel = (person, index) =>
   `<i class="dot" style="background:${personColor(index)}" aria-hidden="true"></i>${esc(person)}`;
@@ -300,12 +300,14 @@ export function calendar(month, notes, selected = '') {
     </div>`;
 }
 
+const ROWS_MAX = 200; // 搜尋一個字會中幾千筆，全部畫出來手機會卡住；筆數與合計仍算全部
+
 /** scope 有值時（例如「全部時段」）表示搜尋範圍不是本月，摘要前面標出來。 */
 export function records(items, filters, people = [], scope = '') {
   const colors = new Map(colorPeople(items, people).map((p, i) => [p, personColor(i)]));
   const found = calc.sortItems(calc.filterItems(items, filters), { ...filters, categoryOrder: CATEGORY_ORDER });
   const totals = transactionSummary(found, allSettings()?.billingGroups);
-  return `<p class="results-summary" role="status">${scope ? `${esc(scope)} · ` : ''}${found.length} / ${items.length} 筆 · 支出 ${calc.money(totals.total)} · 收入 ${calc.money(totals.income)}</p>${found.length ? recordList(found, colors) : `<p class="empty">${items.length ? '沒有符合的紀錄' : '這個月還沒有紀錄'}</p>`}`;
+  return `<p class="results-summary" role="status">${scope ? `${esc(scope)} · ` : ''}${found.length} / ${items.length} 筆 · 支出 ${calc.money(totals.total)} · 收入 ${calc.money(totals.income)}</p>${found.length ? `${recordList(found.slice(0, ROWS_MAX), colors)}${found.length > ROWS_MAX ? `<p class="empty">只列前 ${ROWS_MAX} 筆，再加關鍵字縮小</p>` : ''}` : `<p class="empty">${items.length ? '沒有符合的紀錄' : '這個月還沒有紀錄'}</p>`}`;
 }
 
 /* ---------- 設定 ---------- */
@@ -343,8 +345,8 @@ export function settings(ctx) {
           <div class="budget-input">
             <span class="budget-who">${yearly ? `<span title="水電氣扣款帳戶，不能改名">${personLabel(person, index)}</span> <small>${period}</small>`
               : `<button type="button" class="tag-edit" data-rename-person="${esc(person)}" aria-label="把 ${esc(person)} 改名" title="點名字改名，所有月份的紀錄一起改">${personLabel(person, index)} <span aria-hidden="true">✎</span></button>`}</span>
-            <input id="set-budget-${index}" type="number" inputmode="numeric" placeholder="${limit ? calc.money(limit) : '未設定'}" title="${yearly ? `${period} 年水電氣預算，填 0 取消` : '填 0 取消上限；沒設定的月份沿用預設'}"
-                   value="${esc(budgets[person]?.[period] ?? '')}" aria-label="${esc(person)}${yearly ? `${period} 年度預算` : '本月支出額度'}" min="0" step="1"/>
+            <input id="set-budget-${index}" type="text" inputmode="numeric" placeholder="${limit ? calc.money(limit) : '未設定'}" title="${yearly ? `${period} 年水電氣預算，填 0 取消` : '填 0 取消上限；沒設定的月份沿用預設'}"
+                   value="${esc(budgets[person]?.[period] ?? '')}" aria-label="${esc(person)}${yearly ? `${period} 年度預算` : '本月支出額度'}"/>
             <button type="button" class="btn-quiet" data-budget-person="${esc(person)}" data-budget-index="${index}" data-budget-period="${period}">套用</button>
           </div>`;
         }).join('')}
